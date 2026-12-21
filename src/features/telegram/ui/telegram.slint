@@ -1,0 +1,409 @@
+import { Icons, IconLabel } from "shared/icons.slint";
+import { Theme } from "shared/theme.slint";
+import { MiniChip, LoadingBar, LoadingDots } from "shared/components.slint";
+
+export global TelegramState {
+    in property <bool> enabled: true;
+    in property <bool> configured: false;
+    in property <bool> connected: false;
+    in property <bool> busy: false;
+    in property <bool> is-uploading: false;
+    in property <bool> is-downloading: false;
+    in property <float> progress: 0.0;
+    in property <string> status: "Set Bot Token & Chat ID to start";
+    in property <string> bot-label: "";
+    in property <int> file-count: 0;
+    in property <string> total-size-text: "0 B";
+    in property <string> active-file-name: "";
+
+    in property <bool> has-selected: false;
+    in property <string> sel-name: "";
+    in property <string> sel-size-text: "0 B";
+    in property <string> sel-date: "";
+    in property <string> sel-kind: "BIN";
+    in property <int> sel-index: 0;
+
+    callback toggle-enabled();
+    callback cancel-transfer();
+    callback upload-file();
+    callback download-selected();
+    callback prev-file();
+    callback next-file();
+    callback open-folder();
+    callback open-manager();
+}
+
+export component TelegramCollapsed inherits HorizontalLayout {
+    in property <float> split-left: 0.0;
+    in property <float> split-right: 0.0;
+
+    spacing: 8px;
+
+    if root.split-left < 0.4: Rectangle {
+        width: 8px; height: 8px;
+        y: (parent.height - self.height) * 0.5;
+        border-radius: 4px;
+        background: !TelegramState.enabled
+            ? #64748b
+            : ((TelegramState.is-uploading || TelegramState.is-downloading)
+                ? #38bdf8
+                : (TelegramState.connected ? #10b981 : #64748b));
+    }
+
+    Text {
+        min-width: 0px;
+        horizontal-stretch: 1;
+        text: !TelegramState.enabled
+            ? "TG Cloud · OFF"
+            : (TelegramState.busy
+                ? TelegramState.status
+                : (TelegramState.configured
+                    ? (TelegramState.has-selected ? TelegramState.sel-name : "TG Cloud · Ready")
+                    : "TG Cloud · Setup"));
+        color: (TelegramState.enabled && TelegramState.configured) ? Theme.text-primary : Theme.text-muted;
+        font-size: 12.5px; font-weight: 650;
+        vertical-alignment: center; overflow: elide;
+    }
+
+    if root.split-right < 0.4: Text {
+        text: !TelegramState.enabled
+            ? "OFF"
+            : (TelegramState.busy
+                ? ((TelegramState.progress > 0.01 && TelegramState.progress < 0.99)
+                    ? (round(TelegramState.progress * 100.0) + "%")
+                    : "Sync...")
+                : (TelegramState.configured
+                    ? (TelegramState.file-count + "F · " + TelegramState.total-size-text)
+                    : "Cloud"));
+        color: TelegramState.busy ? #38bdf8 : Theme.text-muted;
+        font-size: 11px; font-weight: 700;
+        vertical-alignment: center;
+    }
+}
+
+export component TelegramExpanded inherits Rectangle {
+    in property <length> card-radius: 11px;
+    background: transparent;
+    min-width: 0px;
+    clip: true;
+
+    if !TelegramState.enabled: VerticalLayout {
+        width: 100%; height: 100%;
+        alignment: center;
+        spacing: 9px;
+
+        Text {
+            text: "Telegram Cloud · OFF";
+            color: Theme.text-primary; font-size: 13.5px; font-weight: 700;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: "Paused · No network or background sync";
+            color: Theme.text-muted; font-size: 11px;
+            horizontal-alignment: center; overflow: elide;
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+
+            Rectangle {
+                width: 150px; height: 32px; border-radius: 9px;
+                background: pwr-on-ta.has-hover ? #ffffff : #e2e8f0;
+
+                Text {
+                    text: "Turn ON Cloud";
+                    color: #090a0d; font-size: 12px; font-weight: 750;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+                pwr-on-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { TelegramState.toggle-enabled(); }
+                }
+            }
+        }
+    }
+
+    if TelegramState.enabled && !TelegramState.configured: VerticalLayout {
+        width: 100%; height: 100%;
+        alignment: center;
+        spacing: 8px;
+
+        Text {
+            text: "Telegram CloudStore";
+            color: Theme.text-primary; font-size: 13.5px; font-weight: 700;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: "Connect a Telegram bot and a private chat or channel.";
+            color: Theme.text-muted; font-size: 11px;
+            horizontal-alignment: center; overflow: elide;
+        }
+
+                HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+
+            Rectangle {
+                width: 172px; height: 32px; border-radius: 9px;
+                background: cfg-ta.has-hover ? #ffffff : #e2e8f0;
+
+                IconLabel { icon: Icons.external; text: "Setup CloudStore"; tint: #090a0d; font-size: 12px; font-weight: 750; }
+                cfg-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { TelegramState.open-manager(); }
+                }
+            }
+
+            Rectangle {
+                width: 64px; height: 32px; border-radius: 9px;
+                background: off-setup-ta.has-hover ? #ef444444 : Theme.btn-bg;
+                border-width: 1px; border-color: #ef444455;
+
+                Text {
+                    text: "Turn off";
+                    color: #fca5a5; font-size: 11px; font-weight: 750;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+                off-setup-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { TelegramState.toggle-enabled(); }
+                }
+            }
+        }
+    }
+
+    if TelegramState.enabled && TelegramState.configured: VerticalLayout {
+        width: 100%; height: 100%;
+        spacing: 6px;
+
+        // Row 1: Upload, Manager, Pager, Folder
+        HorizontalLayout {
+            height: 28px;
+            spacing: 5px;
+
+            Rectangle {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                height: 28px; border-radius: 8px;
+                background: TelegramState.busy ? #0284c7 : (up-ta.has-hover ? #ffffff : #e2e8f0);
+
+                Text {
+                    text: TelegramState.busy
+                        ? (TelegramState.is-uploading ? "Uploading..." : (TelegramState.is-downloading ? "Downloading..." : "Working..."))
+                        : "+ Upload File";
+                    color: TelegramState.busy ? #ffffff : #090a0d;
+                    font-size: 11.5px; font-weight: 750;
+                    horizontal-alignment: center; vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                up-ta := TouchArea {
+                    enabled: !TelegramState.busy;
+                    mouse-cursor: pointer;
+                    clicked => { TelegramState.upload-file(); }
+                }
+            }
+
+            Rectangle {
+                width: 78px; height: 28px; border-radius: 8px;
+                background: mgr-ta.has-hover ? #0284c755 : #0284c728;
+                border-width: 1px; border-color: #38bdf866;
+
+                IconLabel { icon: Icons.external; text: "Vault"; tint: #7dd3fc; font-size: 11px; font-weight: 700; }
+                mgr-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { TelegramState.open-manager(); }
+                }
+            }
+
+            if TelegramState.file-count > 1: Rectangle {
+                width: 62px; height: 28px; border-radius: 8px;
+                background: Theme.tab-bar-bg; border-width: 1px; border-color: Theme.card-border;
+
+                HorizontalLayout {
+                    padding: 2px; spacing: 1px;
+                    Rectangle {
+                        width: 16px; border-radius: 5px;
+                        background: p-ta.has-hover ? #ffffff18 : transparent;
+                        Image { source: Icons.left; colorize: Theme.text-secondary; width: 13px; height: 13px; image-fit: contain; }
+                        p-ta := TouchArea { mouse-cursor: pointer; clicked => { TelegramState.prev-file(); } }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: (TelegramState.sel-index + 1) + "/" + TelegramState.file-count;
+                        color: Theme.text-muted; font-size: 10px; font-weight: 650;
+                        horizontal-alignment: center; vertical-alignment: center;
+                    }
+                    Rectangle {
+                        width: 16px; border-radius: 5px;
+                        background: n-ta.has-hover ? #ffffff18 : transparent;
+                        Image { source: Icons.right; colorize: Theme.text-secondary; width: 13px; height: 13px; image-fit: contain; }
+                        n-ta := TouchArea { mouse-cursor: pointer; clicked => { TelegramState.next-file(); } }
+                    }
+                }
+            }
+
+            MiniChip {
+                label: "Folder";
+                width: 48px; height: 28px;
+                clicked => { TelegramState.open-folder(); }
+            }
+
+            Rectangle {
+                width: 56px; height: 28px; border-radius: 8px;
+                background: pwr-off-ta.has-hover ? #ef444444 : Theme.btn-bg;
+                border-width: 1px; border-color: #ef444455;
+
+                Text {
+                    text: "Turn off";
+                    color: #fca5a5; font-size: 10.5px; font-weight: 750;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+                pwr-off-ta := TouchArea {
+                    enabled: !TelegramState.busy;
+                    mouse-cursor: pointer;
+                    clicked => { TelegramState.toggle-enabled(); }
+                }
+            }
+        }
+
+        // Row 2: Active transfer or selected Cloud file card
+        Rectangle {
+            vertical-stretch: 1;
+            min-width: 0px;
+            border-radius: root.card-radius;
+            background: Theme.card-bg;
+            border-width: 1px;
+            border-color: TelegramState.busy ? #38bdf866 : Theme.card-border;
+            clip: true;
+
+            if TelegramState.busy: VerticalLayout {
+                width: 100%; height: 100%;
+                padding: 10px;
+                alignment: center;
+                spacing: 7px;
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    LoadingDots {
+                        active: true;
+                        y: (parent.height - self.height) * 0.5;
+                        dot-color: #38bdf8;
+                        dot-size: 4px;
+                    }
+                    Text {
+                        min-width: 0px; horizontal-stretch: 1;
+                        text: TelegramState.status;
+                        color: Theme.text-primary; font-size: 12px; font-weight: 700;
+                        overflow: elide;
+                    }
+                    if TelegramState.progress > 0.01 && TelegramState.progress < 0.99: Text {
+                        text: round(TelegramState.progress * 100.0) + "%";
+                        color: #38bdf8; font-size: 11.5px; font-weight: 750;
+                        vertical-alignment: center;
+                    }
+                    if TelegramState.is-uploading || TelegramState.is-downloading: Rectangle {
+                        width: 44px; height: 20px;
+                        border-radius: 6px;
+                        background: stop-hud-ta.has-hover ? #ef444466 : #ef444433;
+                        border-width: 1px; border-color: #f8717166;
+                        Text { text: "Stop"; color: #fecaca; font-size: 10px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        stop-hud-ta := TouchArea { mouse-cursor: pointer; clicked => { TelegramState.cancel-transfer(); } }
+                    }
+                }
+
+                if TelegramState.progress > 0.01 && TelegramState.progress < 0.99: Rectangle {
+                    height: 6px; border-radius: 3px;
+                    background: Theme.slider-track; clip: true;
+                    Rectangle {
+                        x: 0px; y: 0px;
+                        width: parent.width * clamp(TelegramState.progress, 0.0, 1.0);
+                        height: 100%; border-radius: 3px;
+                        background: #38bdf8;
+                    }
+                }
+                if TelegramState.progress <= 0.01 || TelegramState.progress >= 0.99: LoadingBar {
+                    active: true;
+                    bar-height: 6px;
+                    bar-color: #38bdf8;
+                }
+            }
+
+            if !TelegramState.busy && !TelegramState.has-selected: VerticalLayout {
+                width: 100%; height: 100%;
+                alignment: center;
+                spacing: 4px;
+                padding-left: 12px; padding-right: 12px;
+
+                Text {
+                    text: TelegramState.status;
+                    color: Theme.text-secondary; font-size: 12px; font-weight: 650;
+                    horizontal-alignment: center; overflow: elide;
+                }
+                Text {
+                    text: "Drop any file onto DYI or click + Upload File · Auto-splits files > 18 MB";
+                    color: Theme.text-dim; font-size: 10.5px;
+                    horizontal-alignment: center; overflow: elide;
+                }
+            }
+
+            if !TelegramState.busy && TelegramState.has-selected: VerticalLayout {
+                width: 100%; height: 100%;
+                padding: 9px;
+                spacing: 5px;
+                alignment: center;
+
+                HorizontalLayout {
+                    height: 26px;
+                    spacing: 7px;
+
+                    Rectangle {
+                        width: 34px; height: 22px;
+                        y: (parent.height - self.height) * 0.5;
+                        border-radius: 6px;
+                        background: #0ea5e928;
+                        border-width: 1px; border-color: #38bdf855;
+                        Text {
+                            text: TelegramState.sel-kind;
+                            color: #7dd3fc; font-size: 9.5px; font-weight: 800;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        alignment: center;
+                        Text {
+                            min-width: 0px;
+                            text: TelegramState.sel-name;
+                            color: Theme.text-primary; font-size: 12.5px; font-weight: 700;
+                            overflow: elide;
+                        }
+                        Text {
+                            min-width: 0px;
+                            text: TelegramState.sel-size-text + " · " + TelegramState.sel-date;
+                            color: Theme.text-muted; font-size: 10px;
+                            overflow: elide;
+                        }
+                    }
+
+                    MiniChip {
+                        icon: Icons.download; label: "Save";
+                        active: true;
+                        active-bg: #10b98133;
+                        width: 58px; height: 26px;
+                        clicked => { TelegramState.download-selected(); }
+                    }
+                }
+
+                Text {
+                    text: TelegramState.status;
+                    color: Theme.text-dim; font-size: 10px;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}

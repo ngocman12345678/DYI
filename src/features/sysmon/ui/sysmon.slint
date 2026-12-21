@@ -1,0 +1,242 @@
+import { Theme } from "shared/theme.slint";
+import { CompactStat } from "shared/components.slint";
+
+export global SysmonState {
+    in property <float> cpu-pct: 0.0;
+    in property <float> ram-pct: 0.0;
+    in property <float> gpu-pct: 0.0;
+    in property <float> disk-pct: 0.0;
+    in property <float> peak-pct: 0.0;
+
+    in property <string> cpu-text: "0%";
+    in property <string> ram-text-pct: "0%";
+    in property <string> ram-detail: "0/0G";
+    in property <string> gpu-text: "0%";
+    in property <string> disk-text: "0%";
+    in property <string> disk-c-detail: "C: 0/0G";
+
+    in property <string> cpu-spark-line: "M 0 26 L 100 26";
+    in property <string> cpu-spark-fill: "M 0 28 L 0 26 L 100 26 L 100 28 Z";
+    in property <string> ram-spark-line: "M 0 26 L 100 26";
+    in property <string> ram-spark-fill: "M 0 28 L 0 26 L 100 26 L 100 28 Z";
+    in property <string> gpu-spark-line: "M 0 26 L 100 26";
+    in property <string> gpu-spark-fill: "M 0 28 L 0 26 L 100 26 L 100 28 Z";
+    in property <string> disk-spark-line: "M 0 26 L 100 26";
+    in property <string> disk-spark-fill: "M 0 28 L 0 26 L 100 26 L 100 28 Z";
+
+    out property <color> peak-dot-color: peak-pct >= 90.0 ? #ef4444 : (peak-pct >= 75.0 ? #f59e0b : #e2e8f0);
+
+    callback open-task-manager();
+}
+
+component MetricCard inherits Rectangle {
+    in property <string> label;
+    in property <string> value-text;
+    in property <string> sub-text: "";
+    in property <float> pct: 0.0;
+    in property <string> spark-line: "M 0 26 L 100 26";
+    in property <string> spark-fill: "M 0 28 L 0 26 L 100 26 L 100 28 Z";
+    in property <length> radius: 11px;
+
+    property <bool> is-crit: root.pct >= 90.0;
+    property <bool> is-warn: root.pct >= 75.0 && root.pct < 90.0;
+    property <color> accent: root.is-crit ? #ef4444 : (root.is-warn ? #f59e0b : #e2e8f0);
+    property <color> fill-tint: root.is-crit ? #ef444428 : (root.is-warn ? #f59e0b24 : #ffffff14);
+
+    border-radius: root.radius;
+    background: Theme.card-bg;
+    border-width: 1px;
+    border-color: root.is-crit ? #ef444444 : (root.is-warn ? #f59e0b3a : Theme.card-border);
+    clip: true;
+
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 7px;
+        padding-bottom: 6px;
+        spacing: 3px;
+
+        HorizontalLayout {
+            height: 19px;
+            spacing: 5px;
+
+            Text {
+                text: root.label;
+                color: Theme.text-muted;
+                font-size: 11.5px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+
+            if root.sub-text != "": Text {
+                text: root.sub-text;
+                color: Theme.text-dim;
+                font-size: 10.5px;
+                font-weight: 550;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+
+            if root.sub-text == "": Rectangle { horizontal-stretch: 1; }
+
+            Text {
+                text: root.value-text;
+                color: root.is-crit ? #f87171 : (root.is-warn ? #fbbf24 : #f8fafc);
+                font-size: 14px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 22px;
+            background: transparent;
+            clip: true;
+
+            Path {
+                width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 100; viewbox-height: 28;
+                commands: root.spark-fill;
+                fill: root.fill-tint;
+                stroke: transparent;
+            }
+
+            Path {
+                width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 100; viewbox-height: 28;
+                commands: root.spark-line;
+                fill: transparent;
+                stroke: root.accent;
+                stroke-width: 1.5px;
+            }
+        }
+
+        Rectangle {
+            height: 3px;
+            border-radius: 1.5px;
+            background: #ffffff14;
+            clip: true;
+
+            Rectangle {
+                x: 0px; y: 0px;
+                width: parent.width * clamp(root.pct / 100.0, 0.0, 1.0);
+                height: parent.height;
+                border-radius: 1.5px;
+                background: root.accent;
+            }
+        }
+    }
+}
+
+export component SysmonCollapsed inherits HorizontalLayout {
+    in property <float> split-left: 0.0;
+    in property <float> split-right: 0.0;
+
+    spacing: 6px;
+    alignment: space-between;
+
+    if root.split-left < 0.4: CompactStat {
+        horizontal-stretch: 1;
+        label: "CPU";
+        value-text: SysmonState.cpu-text;
+        pct: SysmonState.cpu-pct;
+    }
+
+    if root.split-left < 0.4: Rectangle {
+        width: 1px; height: 12px;
+        y: (parent.height - self.height) * 0.5;
+        background: #ffffff1a;
+    }
+
+    CompactStat {
+        horizontal-stretch: 1;
+        label: "RAM";
+        value-text: SysmonState.ram-text-pct;
+        pct: SysmonState.ram-pct;
+    }
+
+    Rectangle {
+        width: 1px; height: 12px;
+        y: (parent.height - self.height) * 0.5;
+        background: #ffffff1a;
+    }
+
+    CompactStat {
+        horizontal-stretch: 1;
+        label: "GPU";
+        value-text: SysmonState.gpu-text;
+        pct: SysmonState.gpu-pct;
+    }
+
+    if root.split-right < 0.4: Rectangle {
+        width: 1px; height: 12px;
+        y: (parent.height - self.height) * 0.5;
+        background: #ffffff1a;
+    }
+
+    if root.split-right < 0.4: CompactStat {
+        horizontal-stretch: 1;
+        label: "DSK";
+        value-text: SysmonState.disk-text;
+        pct: SysmonState.disk-pct;
+    }
+}
+
+export component SysmonExpanded inherits VerticalLayout {
+    in property <length> card-radius: 11px;
+    spacing: 6px;
+
+    HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: 6px;
+
+        MetricCard {
+            horizontal-stretch: 1;
+            label: "CPU";
+            value-text: SysmonState.cpu-text;
+            pct: SysmonState.cpu-pct;
+            spark-line: SysmonState.cpu-spark-line;
+            spark-fill: SysmonState.cpu-spark-fill;
+            radius: root.card-radius;
+        }
+
+        MetricCard {
+            horizontal-stretch: 1;
+            label: "RAM";
+            sub-text: SysmonState.ram-detail;
+            value-text: SysmonState.ram-text-pct;
+            pct: SysmonState.ram-pct;
+            spark-line: SysmonState.ram-spark-line;
+            spark-fill: SysmonState.ram-spark-fill;
+            radius: root.card-radius;
+        }
+    }
+
+    HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: 6px;
+
+        MetricCard {
+            horizontal-stretch: 1;
+            label: "GPU";
+            value-text: SysmonState.gpu-text;
+            pct: SysmonState.gpu-pct;
+            spark-line: SysmonState.gpu-spark-line;
+            spark-fill: SysmonState.gpu-spark-fill;
+            radius: root.card-radius;
+        }
+
+        MetricCard {
+            horizontal-stretch: 1;
+            label: "DISK";
+            sub-text: SysmonState.disk-c-detail;
+            value-text: SysmonState.disk-text;
+            pct: SysmonState.disk-pct;
+            spark-line: SysmonState.disk-spark-line;
+            spark-fill: SysmonState.disk-spark-fill;
+            radius: root.card-radius;
+        }
+    }
+}

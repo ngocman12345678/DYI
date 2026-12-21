@@ -1,0 +1,206 @@
+import { Theme } from "shared/theme.slint";
+import { MiniChip, LoadingBar, LoadingDots } from "shared/components.slint";
+
+export global OcrState {
+    in property <bool> busy: false;
+    in property <string> status: "Alt+T for live game translation · Snip for one capture";
+    in property <string> original: "";
+    in property <string> translated: "";
+    in-out property <int> lang: 0;       // 0=VI, 1=EN, 2=JA, 3=ZH
+    in property <string> lang-label: "VI";
+
+    in property <bool> live: false;
+    callback toggle-live();
+    in-out property <bool> offline-mode: false;
+    in property <string> engine-label: "Google";
+    callback toggle-offline();
+    in property <bool> rate-limited;
+    callback open-google-web();
+    callback snip();
+    callback clipboard();
+    callback set-lang(int);
+    callback copy-translated();
+    callback copy-original();
+}
+
+export component OcrCollapsed inherits HorizontalLayout {
+    in property <float> split-left: 0.0;
+    in property <float> split-right: 0.0;
+
+    spacing: 8px;
+
+    Rectangle {
+        width: 8px; height: 8px;
+        y: (parent.height - self.height) * 0.5;
+        border-radius: 4px;
+        background: OcrState.live ? #52dfa3 : OcrState.busy ? #60a5fa : #e2e8f0;
+    }
+
+    if root.split-left < 0.4: Text {
+        text: "OCR";
+        color: #94a3b8; font-size: 11px; font-weight: 700;
+        vertical-alignment: center;
+    }
+
+    Text {
+        text: OcrState.busy || OcrState.live
+            ? OcrState.status
+            : (OcrState.translated != "" ? OcrState.translated : "Snip & Translate → " + OcrState.lang-label);
+        color: #f8fafc; font-size: 12.5px; font-weight: 650;
+        vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+    }
+
+    if root.split-right < 0.4 && OcrState.busy: LoadingDots {
+        active: true;
+        y: (parent.height - self.height) * 0.5;
+        dot-color: #60a5fa;
+        dot-size: 3.5px;
+    }
+
+    if root.split-right < 0.4 && !OcrState.busy: Rectangle {
+        width: 42px; height: 19px;
+        y: (parent.height - self.height) * 0.5;
+        border-radius: 5px;
+        background: #ffffff18;
+
+        Text {
+            text: "Alt+T";
+            color: #cbd5e1; font-size: 10px; font-weight: 700;
+            horizontal-alignment: center; vertical-alignment: center;
+        }
+    }
+}
+
+export component OcrExpanded inherits VerticalLayout {
+    in property <length> card-radius: 11px;
+    spacing: 7px;
+
+    HorizontalLayout {
+        height: 28px;
+        spacing: 6px;
+
+        Rectangle {
+            width: 104px;
+            border-radius: 8px;
+            background: OcrState.busy
+                ? #3b82f6
+                : OcrState.live ? #ff967d : (snip-ta.has-hover ? #ffffff : #e2e8f0);
+
+            Text {
+                text: OcrState.live ? "Stop (Alt+T)" : "Live (Alt+T)";
+                color: OcrState.busy ? #ffffff : #090a0d;
+                font-size: 11.5px; font-weight: 750;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
+
+            snip-ta := TouchArea {
+                enabled: !OcrState.busy;
+                mouse-cursor: pointer;
+                clicked => { OcrState.toggle-live(); }
+            }
+        }
+
+        if !OcrState.live: MiniChip { label: "Snip"; width: 48px; height: 28px; clicked => { if !OcrState.busy { OcrState.snip(); } } }
+        if !OcrState.live: MiniChip { label: "Clipboard"; width: 70px; height: 28px; clicked => { if !OcrState.busy { OcrState.clipboard(); } } }
+        if OcrState.live: Text { text: "●  Live translation"; color: #52dfa3; font-size: 11px; vertical-alignment: center; }
+
+        Rectangle { horizontal-stretch: 1; }
+
+        MiniChip { label: "VI"; active: OcrState.lang == 0; width: 32px; height: 28px; clicked => { OcrState.set-lang(0); } }
+        MiniChip { label: "EN"; active: OcrState.lang == 1; width: 32px; height: 28px; clicked => { OcrState.set-lang(1); } }
+        MiniChip { label: "JA"; active: OcrState.lang == 2; width: 32px; height: 28px; clicked => { OcrState.set-lang(2); } }
+        MiniChip { label: "ZH"; active: OcrState.lang == 3; width: 32px; height: 28px; clicked => { OcrState.set-lang(3); } }
+    }
+
+    Rectangle {
+        vertical-stretch: 1;
+        border-radius: root.card-radius;
+        background: Theme.card-bg;
+        border-width: 1px;
+        border-color: OcrState.busy ? #60a5fa55 : Theme.card-border;
+        clip: true;
+
+        if OcrState.translated == "": VerticalLayout {
+            alignment: center;
+            padding: 10px;
+            spacing: 6px;
+            if OcrState.busy: HorizontalLayout {
+                alignment: center;
+                LoadingDots { active: true; dot-color: #60a5fa; dot-size: 4.5px; }
+            }
+            Text {
+                text: OcrState.status;
+                color: OcrState.busy ? #93c5fd : #94a3b8;
+                font-size: 12px; font-weight: 600;
+                horizontal-alignment: center; wrap: word-wrap;
+            }
+        }
+
+        if OcrState.translated != "": VerticalLayout {
+            padding-left: 10px; padding-right: 10px; padding-top: 7px; padding-bottom: 7px;
+            spacing: 4px;
+
+            Text {
+                text: OcrState.translated;
+                color: #f8fafc; font-size: 13px; font-weight: 650;
+                wrap: word-wrap; vertical-stretch: 1; overflow: elide;
+            }
+
+            if OcrState.original != "": Rectangle { height: 1px; background: #ffffff10; }
+
+            if OcrState.original != "": Text {
+                text: OcrState.original;
+                color: #7c8598; font-size: 10.5px; font-weight: 500;
+                overflow: elide;
+            }
+        }
+
+        if OcrState.busy: LoadingBar {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            bar-height: 2.5px;
+            active: true;
+            bar-color: #60a5fa;
+        }
+    }
+
+    HorizontalLayout {
+        height: 22px;
+        spacing: 6px;
+
+        if OcrState.busy: LoadingDots {
+            active: true;
+            y: (parent.height - self.height) * 0.5;
+            dot-color: #60a5fa;
+            dot-size: 3.5px;
+        }
+
+        Text {
+            text: OcrState.translated != "" ? OcrState.status
+                : (OcrState.live ? "Live (" + OcrState.engine-label + ") · " + OcrState.lang-label : OcrState.engine-label + " · " + OcrState.lang-label);
+            color: OcrState.busy ? #93c5fd : Theme.text-dim; font-size: 10.5px; font-weight: 600;
+            vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+        }
+
+        MiniChip {
+            label: OcrState.offline-mode ? "Offline" : "Online";
+            active: OcrState.offline-mode;
+            active-bg: #10b98133;
+            width: 58px; height: 22px;
+            clicked => { OcrState.toggle-offline(); }
+        }
+
+        if OcrState.rate-limited && !OcrState.offline-mode && OcrState.original != "": MiniChip {
+            label: "Google Web"; width: 94px; height: 22px; active: true;
+            clicked => { OcrState.open-google-web(); }
+        }
+        if OcrState.original != "": MiniChip { label: "Copy Orig"; width: 68px; height: 22px; clicked => { OcrState.copy-original(); } }
+
+        if OcrState.translated != "": MiniChip {
+            label: "Copy Trans"; active: true; active-bg: #ffffff22;
+            width: 76px; height: 22px;
+            clicked => { OcrState.copy-translated(); }
+        }
+    }
+}

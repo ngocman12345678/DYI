@@ -1,0 +1,1263 @@
+import { Theme } from "shared/theme.slint";
+import { Icons } from "shared/icons.slint";
+import { LoadingBar, LoadingDots } from "shared/components.slint";
+
+export struct MonitorRowModel {
+    idx: int,
+    name: string,
+    brightness: int,
+    selected: bool,
+}
+
+export struct AudioDeviceRowModel {
+    id: string,
+    name: string,
+    is-default: bool,
+}
+
+export struct UsbDriveRowModel {
+    drive-letter: string,
+    root-path: string,
+    label: string,
+    capacity-text: string,
+}
+
+export struct WirelessDeviceRowModel {
+    name: string,
+    transport-badge: string, // "BT" | "2.4G" | "PAD" | "ADB" | "SYS"
+    subtitle: string,        // "Wireless · Connected"
+    connected: bool,
+    battery-pct: int,        // 0..=100, or -1 if no battery sensor
+    charging: bool,
+}
+
+// ─── Windows 11 Fluent 2 Minimalist Slider (4px track + concentric thumb) ───
+component FluentSlider inherits Rectangle {
+    in-out property <int> value: 50;
+    in property <color> accent: #60cdff;
+    in property <bool> enabled: true;
+    callback changed(int);
+
+    height: 28px;
+    background: transparent;
+    opacity: root.enabled ? 1.0 : 0.36;
+
+    property <float> ratio: clamp(root.value / 100.0, 0.0, 1.0);
+    property <length> thumb-size: 18px;
+    property <length> inner-size: ta.pressed ? 8px : (ta.has-hover ? 12px : 10px);
+
+    track := Rectangle {
+        x: 0px;
+        y: (parent.height - 4px) * 0.5;
+        width: parent.width;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.slider-track;
+        clip: true;
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width * root.ratio;
+            height: 100%;
+            border-radius: 2px;
+            background: root.accent;
+        }
+    }
+
+    Rectangle {
+        x: clamp(parent.width * root.ratio - root.thumb-size * 0.5, 0px, parent.width - root.thumb-size);
+        y: (parent.height - root.thumb-size) * 0.5;
+        width: root.thumb-size;
+        height: root.thumb-size;
+        border-radius: root.thumb-size * 0.5;
+        background: Theme.is-glass ? #1e293be8 : #323642;
+        border-width: 1px;
+        border-color: Theme.is-glass ? #ffffff48 : #ffffff26;
+
+        Rectangle {
+            x: (parent.width - root.inner-size) * 0.5;
+            y: (parent.height - root.inner-size) * 0.5;
+            width: root.inner-size;
+            height: root.inner-size;
+            border-radius: root.inner-size * 0.5;
+            background: root.accent;
+
+            animate width { duration: 110ms; easing: ease-out; }
+            animate height { duration: 110ms; easing: ease-out; }
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        pointer-event(ev) => {
+            if (self.pressed || ev.kind == PointerEventKind.down) {
+                let r = clamp(self.mouse-x / max(1px, track.width), 0.0, 1.0);
+                let v = round(r * 100.0);
+                if (v != root.value) {
+                    root.value = v;
+                    root.changed(v);
+                }
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                let r = clamp(self.mouse-x / max(1px, track.width), 0.0, 1.0);
+                let v = round(r * 100.0);
+                if (v != root.value) {
+                    root.value = v;
+                    root.changed(v);
+                }
+            }
+        }
+    }
+}
+
+// ─── Minimalist Windows 11 Horizontal Battery Glyph ───
+component MiniBatteryIcon inherits Rectangle {
+    in property <int> level: 100;
+    in property <color> tint: #e2e8f0;
+
+    width: 21px;
+    height: 10px;
+    background: transparent;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 18px;
+        height: 10px;
+        border-radius: 2.5px;
+        background: transparent;
+        border-width: 1px;
+        border-color: root.tint;
+
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            width: 14px * clamp(root.level / 100.0, 0.0, 1.0);
+            height: 6px;
+            border-radius: 1px;
+            background: root.tint;
+        }
+    }
+
+    Rectangle {
+        x: 19px;
+        y: 3px;
+        width: 2px;
+        height: 4px;
+        border-top-right-radius: 1px;
+        border-bottom-right-radius: 1px;
+        background: root.tint;
+        opacity: 0.85;
+    }
+}
+
+// ─── Borderless Ghost Icon Button (Win11 Quick Settings / Sub-page action style) ───
+component GhostIconBtn inherits Rectangle {
+    in property <image> icon;
+    in property <color> tint: Theme.text-secondary;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    in property <length> icon-size: 15px;
+    callback clicked;
+
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
+    background: root.active
+        ? Theme.tab-chip-active
+        : (ta.pressed ? Theme.tab-chip-active : (ta.has-hover ? Theme.tab-chip-hover : transparent));
+    opacity: root.enabled ? 1.0 : 0.42;
+
+    Image {
+        x: (parent.width - root.icon-size) * 0.5;
+        y: (parent.height - root.icon-size) * 0.5;
+        width: root.icon-size;
+        height: root.icon-size;
+        source: root.icon;
+        colorize: root.active ? #60cdff : (ta.has-hover ? Theme.text-primary : root.tint);
+        image-fit: contain;
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+// ─── Windows 11 Quick Settings Split Tile ([ Main | > ] + Label underneath) ───
+component Win11SplitTile inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> active: false;
+    callback main-clicked;
+    callback chevron-clicked;
+
+    height: 70px;
+    background: transparent;
+
+    property <color> tile-fill: root.active
+        ? (Theme.is-glass ? #60cdffe0 : #60cdff)
+        : Theme.btn-bg;
+    property <color> tile-hover: root.active ? #7dd8ff : Theme.btn-hover;
+    property <color> tile-fg: root.active ? #08101c : Theme.text-primary;
+    property <color> seam-col: root.active ? #08101c28 : Theme.divider-soft;
+
+    VerticalLayout {
+        spacing: 6px;
+        alignment: start;
+
+        Rectangle {
+            height: 46px;
+            border-radius: 6px;
+            background: root.tile-fill;
+            border-width: root.active ? 0px : 1px;
+            border-color: Theme.card-border;
+            clip: true;
+
+            HorizontalLayout {
+                width: 100%;
+                height: 100%;
+                spacing: 0px;
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: left-ta.pressed
+                        ? root.tile-fill
+                        : (left-ta.has-hover ? root.tile-hover : transparent);
+
+                    Image {
+                        x: (parent.width - 17px) * 0.5;
+                        y: (parent.height - 17px) * 0.5;
+                        width: 17px;
+                        height: 17px;
+                        source: root.icon;
+                        colorize: root.tile-fg;
+                        image-fit: contain;
+                    }
+
+                    left-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.main-clicked(); }
+                    }
+                }
+
+                Rectangle {
+                    width: 1px;
+                    height: 100%;
+                    background: root.seam-col;
+                }
+
+                Rectangle {
+                    width: 38px;
+                    background: right-ta.pressed
+                        ? root.tile-fill
+                        : (right-ta.has-hover ? root.tile-hover : transparent);
+
+                    Image {
+                        x: (parent.width - 13px) * 0.5;
+                        y: (parent.height - 13px) * 0.5;
+                        width: 13px;
+                        height: 13px;
+                        source: Icons.right;
+                        colorize: root.tile-fg;
+                        image-fit: contain;
+                    }
+
+                    right-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.chevron-clicked(); }
+                    }
+                }
+            }
+        }
+
+        Text {
+            text: root.label;
+            color: Theme.text-primary;
+            font-size: 11.5px;
+            font-weight: 450;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// ─── Windows 11 Sub-Page Top Header Bar (<- Back + Title + Refresh) ───
+component SubPageHeader inherits Rectangle {
+    in property <string> title;
+    in property <bool> busy: false;
+    callback go-back;
+    callback refresh;
+
+    height: 48px;
+    background: transparent;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+
+        GhostIconBtn {
+            y: (parent.height - self.height) * 0.5;
+            icon: Icons.back;
+            icon-size: 14px;
+            tint: Theme.text-primary;
+            clicked => { root.go-back(); }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.title;
+            color: Theme.text-primary;
+            font-size: 14px;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        GhostIconBtn {
+            y: (parent.height - self.height) * 0.5;
+            icon: Icons.reset;
+            icon-size: 14px;
+            enabled: !root.busy;
+            clicked => { root.refresh(); }
+        }
+    }
+}
+
+// ─── Windows 11 Full-Width Sub-Page Footer Link ("More volume settings") ───
+component SubPageFooterLink inherits Rectangle {
+    in property <string> label;
+    callback clicked;
+
+    height: 44px;
+    background: Theme.sidebar-bg;
+
+    Rectangle {
+        x: 0px; y: 0px;
+        width: 100%; height: 1px;
+        background: Theme.divider-soft;
+    }
+
+    Rectangle {
+        x: 0px; y: 1px;
+        width: 100%; height: parent.height - 1px;
+        background: ta.pressed
+            ? Theme.tab-chip-active
+            : (ta.has-hover ? Theme.tab-chip-hover : transparent);
+
+        Text {
+            x: 16px;
+            width: parent.width - 32px;
+            height: 100%;
+            text: root.label;
+            color: Theme.text-primary;
+            font-size: 12px;
+            font-weight: 450;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+export component DevicesPopupWindow inherits Window {
+    title: "Peripherals";
+    width: 360px;
+    height: 412px;
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+
+    // 0 = Home (Quick Settings + Direct Connected Device Batteries), 1 = Select a sound output, 2 = USB & external drives
+    in-out property <int> active-page: 0;
+    in property <bool> busy: false;
+    in property <int> battery-known-count: 0;
+
+    in-out property <int> brightness-pct: 75;
+    in property <bool> brightness-supported: false;
+    in property <[MonitorRowModel]> monitors: [];
+    in property <int> selected-monitor-idx: -1;
+
+    in-out property <int> volume-pct: 50;
+    in property <bool> volume-muted: false;
+    in property <[AudioDeviceRowModel]> audio-outputs: [];
+    in property <[AudioDeviceRowModel]> audio-inputs: [];
+    in property <[UsbDriveRowModel]> usb-drives: [];
+    in property <[WirelessDeviceRowModel]> wireless-devices: [];
+
+    property <image> volume-icon: root.volume-muted ? Icons.volume-muted
+        : root.volume-pct == 0 ? Icons.volume-zero
+        : root.volume-pct <= 33 ? Icons.volume-low
+        : root.volume-pct <= 66 ? Icons.volume : Icons.volume-high;
+
+    // Exact pixel-matched height formula shared with DevicesBridge glass lens:
+    // Home = 245px + list_h (+ 26px if multi-monitor), Sub-pages = 400px
+    property <length> home-list-height: root.wireless-devices.length == 0
+        ? 42px
+        : (min(3, root.wireless-devices.length) * 40px + 4px);
+    property <length> card-height: root.active-page == 0
+        ? (245px + root.home-list-height + (root.monitors.length > 1 ? 26px : 0px))
+        : 400px;
+
+    callback page-changed(int);
+    callback refresh();
+    callback select-monitor(int);
+    callback set-brightness(int);
+    callback set-volume(int);
+    callback toggle-mute();
+    callback select-audio(string);
+    callback eject-usb(string);
+    callback open-drive(string);
+    callback open-sound-settings();
+    callback open-bt-settings();
+    callback close-popup();
+
+    FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape) {
+                root.close-popup();
+                return accept;
+            }
+            if (ev.text == Key.Backspace && root.active-page != 0) {
+                root.active-page = 0;
+                root.page-changed(0);
+                return accept;
+            }
+            reject
+        }
+    }
+
+    // ─── BOTTOM-ANCHORED WINDOWS 11 FLUENT FLYOUT CARD ───
+    Rectangle {
+        x: 6px;
+        y: parent.height - self.height - 6px;
+        width: parent.width - 12px;
+        height: root.card-height;
+        border-radius: 12px;
+        background: Theme.popup-bg;
+        border-width: Theme.is-glass ? 0px : 1px;
+        border-color: Theme.popup-border;
+        clip: true;
+
+        // ═══════════════════════════════════════════════════════════════
+        // PAGE 0: QUICK SETTINGS HOME + DIRECT LIVE BATTERY INFO
+        // ═══════════════════════════════════════════════════════════════
+        if root.active-page == 0: VerticalLayout {
+            width: 100%;
+            height: 100%;
+            spacing: 0px;
+
+            // ── 1. TOP QUICK TILES: SOUND & USB (exact height: 94px) ──
+            Rectangle {
+                height: 94px;
+                background: transparent;
+
+                if root.busy: LoadingBar {
+                    x: 0px; y: 0px;
+                    width: 100%;
+                    active: true;
+                    bar-height: 2px;
+                    bar-color: #60cdff;
+                }
+
+                HorizontalLayout {
+                    x: 16px;
+                    y: 14px;
+                    width: parent.width - 32px;
+                    height: 70px;
+                    spacing: 10px;
+
+                    Win11SplitTile {
+                        horizontal-stretch: 1;
+                        label: root.volume-muted ? "Muted" : "Sound";
+                        icon: root.volume-icon;
+                        active: !root.volume-muted;
+                        main-clicked => { root.toggle-mute(); }
+                        chevron-clicked => {
+                            root.active-page = 1;
+                            root.page-changed(1);
+                        }
+                    }
+
+                    Win11SplitTile {
+                        horizontal-stretch: 1;
+                        label: root.usb-drives.length > 0 ? ("USB (" + root.usb-drives.length + ")") : "USB";
+                        icon: Icons.folder;
+                        active: root.usb-drives.length > 0;
+                        main-clicked => {
+                            root.active-page = 2;
+                            root.page-changed(2);
+                        }
+                        chevron-clicked => {
+                            root.active-page = 2;
+                            root.page-changed(2);
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.divider-soft; }
+
+            // ── 2. DIRECT CONNECTED DEVICES & BATTERY INFO (No separate tab!) ──
+            VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 0px;
+
+                // Compact section header (height: 26px)
+                Rectangle {
+                    height: 26px;
+                    background: transparent;
+
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 12px;
+                        padding-top: 4px;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "Connected devices";
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+
+                        if root.wireless-devices.length > 0: Text {
+                            text: root.battery-known-count > 0
+                                ? (root.battery-known-count + " with battery")
+                                : (root.wireless-devices.length + " detected");
+                            color: Theme.text-dim;
+                            font-size: 10.5px;
+                            font-weight: 450;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                // Empty state
+                if root.wireless-devices.length == 0: Rectangle {
+                    vertical-stretch: 1;
+                    background: transparent;
+
+                    Text {
+                        x: 16px;
+                        width: parent.width - 32px;
+                        height: 100%;
+                        text: root.busy ? "Checking connected devices…" : "No Bluetooth or 2.4GHz devices connected";
+                        color: Theme.text-dim;
+                        font-size: 11.5px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+
+                // Direct Win11 flat rows (borderless, left 3px accent, battery glyph + %)
+                if root.wireless-devices.length > 0: Flickable {
+                    vertical-stretch: 1;
+                    width: 100%;
+                    content-height: max(self.height, root.wireless-devices.length * 40px + 4px);
+
+                    VerticalLayout {
+                        x: 10px;
+                        y: 2px;
+                        width: parent.width - 20px;
+                        spacing: 2px;
+                        alignment: start;
+
+                        for dev in root.wireless-devices: dev-row := Rectangle {
+                            height: 38px;
+                            border-radius: 6px;
+                            background: dev-ta.has-hover ? Theme.tab-chip-hover : transparent;
+                            opacity: dev.connected ? 1.0 : 0.72;
+                            clip: true;
+
+                            property <color> bat-tint: dev.battery-pct < 20
+                                ? #f87171
+                                : (dev.battery-pct < 50 ? #fbbf24 : Theme.text-primary);
+
+                            dev-ta := TouchArea { mouse-cursor: default; }
+
+                            if dev.connected: Rectangle {
+                                x: 2px;
+                                y: (parent.height - 16px) * 0.5;
+                                width: 3px;
+                                height: 16px;
+                                border-radius: 1.5px;
+                                background: (dev.battery-pct >= 0 && dev.battery-pct < 20 && !dev.charging)
+                                    ? #f87171
+                                    : #60cdff;
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 10px;
+                                spacing: 9px;
+
+                                // Subtle monochrome transport badge
+                                Rectangle {
+                                    width: 32px; height: 20px;
+                                    y: (parent.height - self.height) * 0.5;
+                                    border-radius: 4px;
+                                    background: Theme.chip-bg;
+
+                                    Text {
+                                        text: dev.transport-badge;
+                                        color: dev.connected ? Theme.text-primary : Theme.text-muted;
+                                        font-size: 9px; font-weight: 700;
+                                        horizontal-alignment: center; vertical-alignment: center;
+                                    }
+                                }
+
+                                // Device name + quiet status
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    alignment: center;
+                                    spacing: 0px;
+
+                                    Text {
+                                        min-width: 0px;
+                                        text: dev.name;
+                                        color: Theme.text-primary;
+                                        font-size: 12px; font-weight: 550;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        min-width: 0px;
+                                        text: dev.subtitle;
+                                        color: Theme.text-muted;
+                                        font-size: 10px; font-weight: 450;
+                                        overflow: elide;
+                                    }
+                                }
+
+                                // Direct Win11 mini battery glyph + %
+                                if dev.battery-pct >= 0: HorizontalLayout {
+                                    spacing: 5px;
+                                    alignment: end;
+
+                                    if dev.charging: Image {
+                                        width: 10px; height: 10px;
+                                        y: (parent.height - self.height) * 0.5;
+                                        source: Icons.bolt;
+                                        colorize: #60cdff;
+                                        image-fit: contain;
+                                    }
+
+                                    MiniBatteryIcon {
+                                        y: (parent.height - self.height) * 0.5;
+                                        level: dev.battery-pct;
+                                        tint: dev-row.bat-tint;
+                                    }
+
+                                    Text {
+                                        width: 32px;
+                                        text: dev.battery-pct + "%";
+                                        color: dev.battery-pct < 20 ? #fca5a5 : Theme.text-primary;
+                                        font-size: 11.5px; font-weight: 550;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                if dev.battery-pct < 0: Text {
+                                    width: 30px;
+                                    text: "N/A";
+                                    color: Theme.text-dim;
+                                    font-size: 11px; font-weight: 450;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.divider-soft; }
+
+            // ── 3. WINDOWS 11 BRIGHTNESS & VOLUME SLIDERS (exact height: 82px / 108px) ──
+            Rectangle {
+                height: root.monitors.length > 1 ? 108px : 82px;
+                background: transparent;
+
+                VerticalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 6px;
+                    alignment: center;
+
+                    // Brightness Row
+                    HorizontalLayout {
+                        height: 30px;
+                        spacing: 8px;
+
+                        GhostIconBtn {
+                            width: 30px; height: 30px;
+                            icon: Icons.sun;
+                            tint: root.brightness-supported ? Theme.text-primary : Theme.text-dim;
+                            enabled: false;
+                        }
+
+                        FluentSlider {
+                            horizontal-stretch: 1;
+                            y: (parent.height - self.height) * 0.5;
+                            value <=> root.brightness-pct;
+                            accent: #60cdff;
+                            enabled: root.brightness-supported;
+                            changed(v) => { root.set-brightness(v); }
+                        }
+
+                        Text {
+                            width: 32px;
+                            text: root.brightness-supported ? (root.brightness-pct + "%") : "—";
+                            color: root.brightness-supported ? Theme.text-secondary : Theme.text-dim;
+                            font-size: 11.5px;
+                            font-weight: 450;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+
+                        Rectangle { width: 26px; background: transparent; }
+                    }
+
+                    // Multi-monitor strip (shown only when >= 2 displays detected)
+                    if root.monitors.length > 1: HorizontalLayout {
+                        height: 20px;
+                        padding-left: 38px;
+                        padding-right: 34px;
+                        spacing: 4px;
+
+                        Rectangle {
+                            width: 34px;
+                            border-radius: 5px;
+                            background: root.selected-monitor-idx == -1 ? Theme.tab-chip-active : transparent;
+                            Text {
+                                text: "All";
+                                color: root.selected-monitor-idx == -1 ? #60cdff : Theme.text-muted;
+                                font-size: 10.5px; font-weight: 600;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            TouchArea { mouse-cursor: pointer; clicked => { root.select-monitor(-1); } }
+                        }
+
+                        for m in root.monitors: Rectangle {
+                            horizontal-stretch: 1;
+                            border-radius: 5px;
+                            background: m.selected ? Theme.tab-chip-active : transparent;
+                            clip: true;
+                            Text {
+                                x: 6px; width: parent.width - 12px;
+                                text: m.name;
+                                color: m.selected ? #60cdff : Theme.text-muted;
+                                font-size: 10.5px; font-weight: 550;
+                                horizontal-alignment: center; vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            TouchArea { mouse-cursor: pointer; clicked => { root.select-monitor(m.idx); } }
+                        }
+                    }
+
+                    // Volume Row (with ">" chevron opening Select a sound output)
+                    HorizontalLayout {
+                        height: 30px;
+                        spacing: 8px;
+
+                        GhostIconBtn {
+                            width: 30px; height: 30px;
+                            icon: root.volume-icon;
+                            tint: root.volume-muted ? #f87171 : Theme.text-primary;
+                            clicked => { root.toggle-mute(); }
+                        }
+
+                        FluentSlider {
+                            horizontal-stretch: 1;
+                            y: (parent.height - self.height) * 0.5;
+                            value <=> root.volume-pct;
+                            accent: root.volume-muted ? #64748b : #60cdff;
+                            changed(v) => { root.set-volume(v); }
+                        }
+
+                        Text {
+                            width: 32px;
+                            text: root.volume-muted ? "0%" : (root.volume-pct + "%");
+                            color: root.volume-muted ? Theme.text-dim : Theme.text-secondary;
+                            font-size: 11.5px;
+                            font-weight: 450;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+
+                        GhostIconBtn {
+                            width: 26px; height: 28px;
+                            y: (parent.height - self.height) * 0.5;
+                            icon: Icons.right;
+                            icon-size: 13px;
+                            clicked => {
+                                root.active-page = 1;
+                                root.page-changed(1);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── 4. WINDOWS 11 QUICK SETTINGS FOOTER BAR (exact height: 40px) ──
+            Rectangle { height: 1px; background: Theme.divider-soft; }
+            Rectangle {
+                height: 40px;
+                background: Theme.sidebar-bg;
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 4px;
+
+                    // Left: live loading or quiet link to Bluetooth & devices settings
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 28px;
+                        y: (parent.height - self.height) * 0.5;
+                        border-radius: 6px;
+                        background: foot-bt-ta.has-hover ? Theme.tab-chip-hover : transparent;
+                        clip: true;
+
+                        foot-bt-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open-bt-settings(); }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            spacing: 7px;
+
+                            if root.busy: LoadingDots {
+                                active: true;
+                                y: (parent.height - self.height) * 0.5;
+                                dot-color: #60cdff;
+                                dot-size: 3.5px;
+                            }
+
+                            Text {
+                                min-width: 0px; horizontal-stretch: 1;
+                                text: root.busy ? "Checking devices & battery…" : "Bluetooth & devices settings";
+                                color: root.busy ? #60cdff : Theme.text-secondary;
+                                font-size: 11.5px;
+                                font-weight: 450;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    // Right: Refresh & Settings ghost buttons
+                    GhostIconBtn {
+                        width: 28px; height: 28px;
+                        y: (parent.height - self.height) * 0.5;
+                        icon: Icons.reset;
+                        icon-size: 14px;
+                        enabled: !root.busy;
+                        clicked => { root.refresh(); }
+                    }
+
+                    GhostIconBtn {
+                        width: 28px; height: 28px;
+                        y: (parent.height - self.height) * 0.5;
+                        icon: Icons.settings;
+                        icon-size: 14px;
+                        clicked => { root.open-sound-settings(); }
+                    }
+                }
+            }
+        }
+
+        // ═══════════════════════════════════════════════════════════════
+        // PAGE 1: SELECT A SOUND OUTPUT (Exact Windows 11 Flyout Clone)
+        // ═══════════════════════════════════════════════════════════════
+        if root.active-page == 1: VerticalLayout {
+            width: 100%;
+            height: 100%;
+            spacing: 0px;
+
+            SubPageHeader {
+                title: "Select a sound output";
+                busy: root.busy;
+                go-back => {
+                    root.active-page = 0;
+                    root.page-changed(0);
+                }
+                refresh => { root.refresh(); }
+            }
+
+            if !root.busy: Rectangle { height: 1px; background: Theme.divider-soft; }
+            if root.busy: LoadingBar { active: true; bar-height: 2px; bar-color: #60cdff; }
+
+            Flickable {
+                vertical-stretch: 1;
+                width: 100%;
+                content-height: max(self.height, (root.audio-outputs.length + root.audio-inputs.length) * 46px + 84px);
+
+                VerticalLayout {
+                    x: 10px; y: 10px;
+                    width: parent.width - 20px;
+                    spacing: 3px;
+                    alignment: start;
+
+                    Rectangle {
+                        height: 24px;
+                        background: transparent;
+                        Text {
+                            x: 8px;
+                            height: 100%;
+                            text: "Output devices";
+                            color: Theme.text-secondary;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if root.audio-outputs.length == 0: Rectangle {
+                        height: 36px;
+                        Text {
+                            x: 8px; height: 100%;
+                            text: "No audio output devices found";
+                            color: Theme.text-dim; font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    for dev in root.audio-outputs: Rectangle {
+                        height: 44px;
+                        border-radius: 6px;
+                        background: dev.is-default
+                            ? Theme.tab-chip-active
+                            : (ao-ta.has-hover ? Theme.tab-chip-hover : transparent);
+                        clip: true;
+
+                        ao-ta := TouchArea {
+                            enabled: !dev.is-default && !root.busy;
+                            mouse-cursor: !dev.is-default ? pointer : default;
+                            clicked => { root.select-audio(dev.id); }
+                        }
+
+                        if dev.is-default: Rectangle {
+                            x: 2px;
+                            y: (parent.height - 18px) * 0.5;
+                            width: 3px;
+                            height: 18px;
+                            border-radius: 1.5px;
+                            background: #60cdff;
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 12px;
+                            spacing: 11px;
+
+                            Image {
+                                width: 16px; height: 16px;
+                                y: (parent.height - self.height) * 0.5;
+                                source: Icons.volume-high;
+                                colorize: dev.is-default ? #60cdff : Theme.text-secondary;
+                                image-fit: contain;
+                            }
+
+                            Text {
+                                min-width: 0px; horizontal-stretch: 1;
+                                text: dev.name;
+                                color: dev.is-default ? Theme.text-primary : Theme.text-secondary;
+                                font-size: 12.5px;
+                                font-weight: dev.is-default ? 600 : 450;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            if dev.is-default: Image {
+                                width: 13px; height: 13px;
+                                y: (parent.height - self.height) * 0.5;
+                                source: Icons.check;
+                                colorize: #60cdff;
+                                image-fit: contain;
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 16px;
+                        background: transparent;
+                        Rectangle {
+                            x: 8px; y: 8px;
+                            width: parent.width - 16px;
+                            height: 1px;
+                            background: Theme.divider-soft;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 24px;
+                        background: transparent;
+                        Text {
+                            x: 8px;
+                            height: 100%;
+                            text: "Input devices";
+                            color: Theme.text-secondary;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if root.audio-inputs.length == 0: Rectangle {
+                        height: 36px;
+                        Text {
+                            x: 8px; height: 100%;
+                            text: "No microphones found";
+                            color: Theme.text-dim; font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    for dev in root.audio-inputs: Rectangle {
+                        height: 44px;
+                        border-radius: 6px;
+                        background: dev.is-default
+                            ? Theme.tab-chip-active
+                            : (ai-ta.has-hover ? Theme.tab-chip-hover : transparent);
+                        clip: true;
+
+                        ai-ta := TouchArea {
+                            enabled: !dev.is-default && !root.busy;
+                            mouse-cursor: !dev.is-default ? pointer : default;
+                            clicked => { root.select-audio(dev.id); }
+                        }
+
+                        if dev.is-default: Rectangle {
+                            x: 2px;
+                            y: (parent.height - 18px) * 0.5;
+                            width: 3px;
+                            height: 18px;
+                            border-radius: 1.5px;
+                            background: #60cdff;
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 12px;
+                            spacing: 11px;
+
+                            Image {
+                                width: 15px; height: 15px;
+                                y: (parent.height - self.height) * 0.5;
+                                source: Icons.activity;
+                                colorize: dev.is-default ? #60cdff : Theme.text-secondary;
+                                image-fit: contain;
+                            }
+
+                            Text {
+                                min-width: 0px; horizontal-stretch: 1;
+                                text: dev.name;
+                                color: dev.is-default ? Theme.text-primary : Theme.text-secondary;
+                                font-size: 12.5px;
+                                font-weight: dev.is-default ? 600 : 450;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            if dev.is-default: Image {
+                                width: 13px; height: 13px;
+                                y: (parent.height - self.height) * 0.5;
+                                source: Icons.check;
+                                colorize: #60cdff;
+                                image-fit: contain;
+                            }
+                        }
+                    }
+                }
+            }
+
+            SubPageFooterLink {
+                label: "More volume settings";
+                clicked => { root.open-sound-settings(); }
+            }
+        }
+
+        // ═══════════════════════════════════════════════════════════════
+        // PAGE 2: USB & EXTERNAL DRIVES (Win11 Sub-Page Clone)
+        // ═══════════════════════════════════════════════════════════════
+        if root.active-page == 2: VerticalLayout {
+            width: 100%;
+            height: 100%;
+            spacing: 0px;
+
+            SubPageHeader {
+                title: "USB & external drives";
+                busy: root.busy;
+                go-back => {
+                    root.active-page = 0;
+                    root.page-changed(0);
+                }
+                refresh => { root.refresh(); }
+            }
+
+            if !root.busy: Rectangle { height: 1px; background: Theme.divider-soft; }
+            if root.busy: LoadingBar { active: true; bar-height: 2px; bar-color: #60cdff; }
+
+            if root.usb-drives.length == 0: VerticalLayout {
+                vertical-stretch: 1;
+                alignment: center;
+                spacing: 5px;
+                padding: 24px;
+
+                Text {
+                    text: "No external drives connected";
+                    color: Theme.text-secondary;
+                    font-size: 13px; font-weight: 600;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Plug in a USB flash drive or external SSD to open or safely eject";
+                    color: Theme.text-dim;
+                    font-size: 11.5px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+
+            if root.usb-drives.length > 0: Flickable {
+                vertical-stretch: 1;
+                width: 100%;
+                content-height: max(self.height, root.usb-drives.length * 56px + 42px);
+
+                VerticalLayout {
+                    x: 10px; y: 10px;
+                    width: parent.width - 20px;
+                    spacing: 3px;
+                    alignment: start;
+
+                    Rectangle {
+                        height: 24px;
+                        background: transparent;
+                        Text {
+                            x: 8px;
+                            height: 100%;
+                            text: "Connected drives";
+                            color: Theme.text-secondary;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    for drv in root.usb-drives: Rectangle {
+                        height: 52px;
+                        border-radius: 6px;
+                        background: drv-ta.has-hover ? Theme.tab-chip-hover : transparent;
+                        clip: true;
+
+                        drv-ta := TouchArea { mouse-cursor: default; }
+
+                        Rectangle {
+                            x: 2px;
+                            y: (parent.height - 18px) * 0.5;
+                            width: 3px;
+                            height: 18px;
+                            border-radius: 1.5px;
+                            background: #60cdff;
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 10px;
+                            spacing: 10px;
+
+                            Rectangle {
+                                width: 30px; height: 24px;
+                                y: (parent.height - self.height) * 0.5;
+                                border-radius: 5px;
+                                background: Theme.chip-bg;
+                                Text {
+                                    text: drv.drive-letter;
+                                    color: Theme.text-primary;
+                                    font-size: 11px; font-weight: 700;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                alignment: center;
+                                spacing: 1px;
+
+                                Text {
+                                    min-width: 0px;
+                                    text: drv.label;
+                                    color: Theme.text-primary;
+                                    font-size: 12.5px; font-weight: 550;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    min-width: 0px;
+                                    text: drv.capacity-text;
+                                    color: Theme.text-muted;
+                                    font-size: 11px; font-weight: 450;
+                                    overflow: elide;
+                                }
+                            }
+
+                            GhostIconBtn {
+                                width: 28px; height: 28px;
+                                y: (parent.height - self.height) * 0.5;
+                                icon: Icons.folder;
+                                icon-size: 14px;
+                                clicked => { root.open-drive(drv.root-path); }
+                            }
+
+                            Rectangle {
+                                width: 46px; height: 26px;
+                                y: (parent.height - self.height) * 0.5;
+                                border-radius: 5px;
+                                background: ej-ta.has-hover ? #ef444444 : Theme.chip-bg;
+                                opacity: root.busy ? 0.45 : 1.0;
+
+                                Text {
+                                    text: "Eject";
+                                    color: ej-ta.has-hover ? #fecaca : Theme.text-primary;
+                                    font-size: 11px; font-weight: 550;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                                ej-ta := TouchArea {
+                                    enabled: !root.busy;
+                                    mouse-cursor: pointer;
+                                    clicked => { root.eject-usb(drv.drive-letter); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            SubPageFooterLink {
+                label: "Open File Explorer";
+                clicked => { root.open-drive("shell:MyComputerFolder"); }
+            }
+        }
+    }
+}

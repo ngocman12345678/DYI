@@ -1,0 +1,324 @@
+import { Icons, IconLabel } from "shared/icons.slint";
+import { Theme } from "shared/theme.slint";
+import { MiniChip, LoadingDots } from "shared/components.slint";
+
+export global LanState {
+    in property <bool> running: false;
+    in property <bool> peer-connected: false;
+    in property <bool> remote-on: false;
+    in property <string> remote-pin: "";
+    in property <string> url: "";
+    in property <string> status: "Start server to transfer files/text over Wi-Fi";
+    in property <int> received-count: 0;
+    in property <int> shared-count: 0;
+    in property <string> last-text: "";
+    in property <string> last-file: "";
+    in property <image> qr-image;
+    in property <bool> has-qr: false;
+    in-out property <bool> qr-expanded: false;
+
+    callback toggle();
+    callback toggle-remote();
+    callback share-file();
+    callback share-clipboard();
+    callback copy-url();
+    callback copy-received-text();
+    callback open-folder();
+}
+
+export component LanCollapsed inherits HorizontalLayout {
+    in property <float> split-left: 0.0;
+    in property <float> split-right: 0.0;
+
+    spacing: 8px;
+
+    Rectangle {
+        width: 8px; height: 8px;
+        y: (parent.height - self.height) * 0.5;
+        border-radius: 4px;
+        background: LanState.running ? #10b981 : #64748b;
+    }
+
+    if root.split-left < 0.4: Text {
+        text: "LAN";
+        color: LanState.running ? #34d399 : #94a3b8;
+        font-size: 11px; font-weight: 750;
+        vertical-alignment: center;
+    }
+
+    Text {
+        text: LanState.remote-on
+            ? ("PIN " + LanState.remote-pin + " · " + LanState.url)
+            : (LanState.running ? LanState.url : "LAN Transfer · OFF");
+        color: LanState.running ? #f8fafc : #94a3b8;
+        font-size: 12px; font-weight: 650;
+        vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+    }
+
+    if root.split-right < 0.4 && LanState.running: IconLabel { icon: Icons.download; text: LanState.received-count; tint: #34d399; font-size: 12px; font-weight: 700; }
+}
+
+export component LanExpanded inherits VerticalLayout {
+    in property <length> card-radius: 11px;
+    spacing: 6px;
+
+    HorizontalLayout {
+        height: 30px;
+        spacing: 8px;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 10px;
+            background: LanState.running ? #10b98122 : Theme.card-bg;
+            border-width: 1px;
+            border-color: LanState.running ? #10b98155 : Theme.card-border;
+
+            HorizontalLayout {
+                padding-left: 11px; padding-right: 10px; spacing: 8px;
+
+                Rectangle {
+                    width: 8px; height: 8px;
+                    y: (parent.height - self.height) * 0.5;
+                    border-radius: 4px;
+                    background: LanState.running ? #10b981 : #475569;
+                }
+
+                Text {
+                    text: LanState.running ? LanState.url : "LAN Server Offline";
+                    color: LanState.running ? #6ee7b7 : #cbd5e1;
+                    font-size: 12.5px; font-weight: 700;
+                    vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                }
+
+                if LanState.running: Text {
+                    text: "Copy"; color: #94a3b8; font-size: 10.5px; font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+
+            url-ta := TouchArea {
+                enabled: LanState.running;
+                mouse-cursor: pointer;
+                clicked => { LanState.copy-url(); }
+            }
+        }
+
+        Rectangle {
+            width: 96px;
+            border-radius: 10px;
+            background: LanState.running
+                ? (lan-btn-ta.has-hover ? #dc2626 : #ef4444)
+                : (lan-btn-ta.has-hover ? #ffffff : #e2e8f0);
+
+            Text {
+                text: LanState.running ? "Stop LAN" : "Start LAN";
+                color: LanState.running ? #ffffff : #090a0d;
+                font-size: 12px; font-weight: 750;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
+
+            lan-btn-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { LanState.toggle(); }
+            }
+        }
+    }
+
+    // ─── BIG QR STAGE (when running & not yet connected, or manually toggled) ───
+    if LanState.running && LanState.has-qr && LanState.qr-expanded: Rectangle {
+        vertical-stretch: 1;
+        border-radius: root.card-radius;
+        background: Theme.card-bg;
+        border-width: 1px;
+        border-color: Theme.card-border;
+        clip: true;
+
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            spacing: 14px;
+
+            // Crisp 100×100px QR Code
+            Rectangle {
+                width: 100px;
+                height: 100px;
+                y: (parent.height - self.height) * 0.5;
+                border-radius: 10px;
+                background: #ffffff;
+                border-width: 1.5px;
+                border-color: big-qr-ta.has-hover ? #38bdf8 : #ffffff66;
+                clip: true;
+
+                Image {
+                    x: 4px;
+                    y: 4px;
+                    width: parent.width - 8px;
+                    height: parent.height - 8px;
+                    source: LanState.qr-image;
+                    image-fit: contain;
+                    image-rendering: pixelated;
+                }
+
+                big-qr-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { LanState.copy-url(); }
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 6px;
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    if LanState.peer-connected: Rectangle {
+                        width: 7px; height: 7px;
+                        y: (parent.height - self.height) * 0.5;
+                        border-radius: 3.5px;
+                        background: #10b981;
+                    }
+                    if !LanState.peer-connected: LoadingDots {
+                        active: true;
+                        y: (parent.height - self.height) * 0.5;
+                        dot-color: #38bdf8;
+                        dot-size: 4px;
+                    }
+                    Text {
+                        text: LanState.peer-connected ? "Phone Connected" : "Scan QR with Phone";
+                        color: Theme.text-primary;
+                        font-size: 13px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                }
+
+                Text {
+                    text: LanState.peer-connected
+                        ? "Ready to transfer · Scan again to add another device"
+                        : "Point your phone camera at the QR code to open instantly";
+                    color: Theme.text-muted;
+                    font-size: 10.5px;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    MiniChip {
+                        label: "Copy URL";
+                        width: 72px;
+                        height: 24px;
+                        clicked => { LanState.copy-url(); }
+                    }
+                    MiniChip {
+                        label: "Controls";
+                        active: true;
+                        active-bg: #3b82f633;
+                        width: 72px;
+                        height: 24px;
+                        clicked => { LanState.qr-expanded = false; }
+                    }
+                }
+            }
+        }
+    }
+
+    // ─── NORMAL CONTROLS + STATUS CARD ───
+    if !LanState.running || !LanState.has-qr || !LanState.qr-expanded: HorizontalLayout {
+        height: 26px;
+        spacing: 6px;
+
+        MiniChip {
+            label: LanState.remote-on ? ("Remote: " + LanState.remote-pin) : "Remote PC";
+            active: LanState.remote-on;
+            active-bg: #3b82f644;
+            horizontal-stretch: 1;
+            height: 26px;
+            clicked => { LanState.toggle-remote(); }
+        }
+
+        MiniChip {
+            icon: Icons.add; label: LanState.shared-count > 0 ? ("File (" + LanState.shared-count + ")") : "File";
+            width: 74px; height: 26px;
+            clicked => { LanState.share-file(); }
+        }
+
+        MiniChip { label: "Clip"; width: 48px; height: 26px; clicked => { LanState.share-clipboard(); } }
+        MiniChip { label: "Folder"; width: 56px; height: 26px; clicked => { LanState.open-folder(); } }
+
+        if LanState.running && LanState.has-qr: MiniChip {
+            label: "QR";
+            active: true;
+            active-bg: #0ea5e933;
+            width: 34px;
+            height: 26px;
+            clicked => { LanState.qr-expanded = true; }
+        }
+    }
+
+    if !LanState.running || !LanState.has-qr || !LanState.qr-expanded: Rectangle {
+        vertical-stretch: 1;
+        border-radius: root.card-radius;
+        background: Theme.card-bg;
+        border-width: 1px;
+        border-color: Theme.card-border;
+        clip: true;
+
+        HorizontalLayout {
+            padding-left: 11px; padding-right: 8px; padding-top: 4px; padding-bottom: 4px;
+            spacing: 8px;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 3px;
+
+                Text { text: LanState.status; color: Theme.text-primary; font-size: 12px; font-weight: 650; overflow: elide; }
+
+                if LanState.last-text != "": Text { text: "Text: " + LanState.last-text; color: #93c5fd; font-size: 11px; overflow: elide; }
+                if LanState.last-text == "" && LanState.last-file != "": Text { text: "Saved to Downloads\\GlassIsland\\" + LanState.last-file; color: Theme.text-muted; font-size: 10.5px; overflow: elide; }
+                if LanState.last-text == "" && LanState.last-file == "": Text {
+                    text: LanState.running && LanState.has-qr
+                        ? ("Click QR to enlarge · Rx: " + LanState.received-count + " · Tx: " + LanState.shared-count)
+                        : ("Received: " + LanState.received-count + " · Shared: " + LanState.shared-count);
+                    color: Theme.text-muted; font-size: 10.5px; overflow: elide;
+                }
+            }
+
+            if LanState.last-text != "": MiniChip {
+                label: "Copy Text"; active: true; active-bg: #ffffff22;
+                width: 70px; height: 26px;
+                y: (parent.height - self.height) * 0.5;
+                clicked => { LanState.copy-received-text(); }
+            }
+
+            if LanState.running && LanState.has-qr: Rectangle {
+                width: 66px;
+                height: 66px;
+                y: (parent.height - self.height) * 0.5;
+                border-radius: 8px;
+                background: #ffffff;
+                border-width: 1px;
+                border-color: qr-ta.has-hover ? #38bdf8 : #ffffff44;
+                clip: true;
+
+                Image {
+                    x: 2px;
+                    y: 2px;
+                    width: parent.width - 4px;
+                    height: parent.height - 4px;
+                    source: LanState.qr-image;
+                    image-fit: contain;
+                    image-rendering: pixelated;
+                }
+
+                qr-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { LanState.qr-expanded = true; }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,14 @@
+pub mod android;
+pub mod app_rules;
+pub mod autoclick;
+pub mod devices;
+pub mod dock;
+pub mod ffmpeg;
+pub mod lan;
+pub mod media;
+pub mod ocr;
+pub mod shazam;
+pub mod spotlight;
+pub mod sysmon;
+pub mod telegram;
+pub mod torrent;

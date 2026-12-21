@@ -1,0 +1,446 @@
+import { Icons, IconLabel } from "shared/icons.slint";
+import { Theme } from "shared/theme.slint";
+import { SoundWave, LoadingBar, LoadingDots } from "shared/components.slint";
+
+export global ShazamState {
+    callback result-ready();
+    in property <bool> listening: false;
+    in property <bool> matching: false;
+    in property <int> source: 0; // 0 = PC Audio, 1 = Mic
+    in property <float> progress: 0.0;
+    in property <string> status: "Tap the orb to identify playing music";
+
+    // Real-time 120Hz audio-reactive orb & concentric ripples
+    in property <float> orb-scale: 1.0;
+    in property <bool> hearing-sound: false;
+    in property <bool> silent-hint: false;
+    in property <float> ripple-0: 0.0;
+    in property <float> ripple-1: 0.33;
+    in property <float> ripple-2: 0.66;
+    in property <float> ripple-a0: 0.0;
+    in property <float> ripple-a1: 0.0;
+    in property <float> ripple-a2: 0.0;
+
+    in property <bool> has-result: false;
+    in property <string> title: "";
+    in property <string> artist: "";
+    in property <string> genre: "";
+    in property <bool> has-cover: false;
+    in property <image> cover;
+
+    in property <string> hist-0: "";
+    in property <string> hist-1: "";
+    in property <string> hist-2: "";
+
+    in property <float> wave-0: 0.22;
+    in property <float> wave-1: 0.22;
+    in property <float> wave-2: 0.22;
+    in property <float> wave-3: 0.22;
+
+    callback toggle-listen();
+    callback set-source(int);
+    callback copy-result();
+    callback open-youtube();
+    callback open-spotify();
+    callback open-shazam();
+    callback select-history(int);
+}
+
+// Clean Shazam-inspired interlocking S-wave emblem from the shared SVG catalog
+component ShazamEmblem inherits Image {
+    in property <color> stroke: #f8fafc;
+    source: Icons.shazam;
+    colorize: root.stroke;
+    image-fit: contain;
+}
+
+export component ShazamCollapsed inherits HorizontalLayout {
+    in property <float> split-left: 0.0;
+    in property <float> split-right: 0.0;
+
+    spacing: 8px;
+
+    if root.split-left < 0.4: Rectangle {
+        width: 22px; height: 22px;
+        y: (parent.height - self.height) * 0.5;
+        border-radius: 11px;
+        background: (ShazamState.listening || ShazamState.matching)
+            ? (ShazamState.silent-hint ? #1e293b : #0284c7)
+            : #171a24;
+        border-width: 1px;
+        border-color: (ShazamState.listening || ShazamState.matching)
+            ? (ShazamState.silent-hint ? #64748b66 : #38bdf8aa)
+            : #ffffff18;
+
+        ShazamEmblem {
+            x: 4px; y: 4px; width: 14px; height: 14px;
+            stroke: (ShazamState.listening || ShazamState.matching)
+                ? (ShazamState.silent-hint ? #94a3b8 : #f8fafc)
+                : #38bdf8;
+        }
+    }
+
+    Text {
+        text: ShazamState.silent-hint
+            ? "Waiting for sound..."
+            : ((ShazamState.listening || ShazamState.matching)
+                ? ShazamState.status
+                : (ShazamState.has-result
+                    ? (ShazamState.artist != "" ? (ShazamState.title + " — " + ShazamState.artist) : ShazamState.title)
+                    : "Shazam • Tap to ID"));
+        color: ShazamState.silent-hint
+            ? #94a3b8
+            : ((ShazamState.listening || ShazamState.matching) ? #7dd3fc : (ShazamState.has-result ? #f8fafc : #94a3b8));
+        font-size: 12.5px; font-weight: 650;
+        vertical-alignment: center; horizontal-stretch: 1;
+        overflow: elide;
+    }
+
+    if root.split-right < 0.4: SoundWave {
+        width: 24px; height: 100%;
+        bar-color: (ShazamState.hearing-sound || ShazamState.matching) ? #38bdf8 : #475569;
+        max-h: 16px; bar-w: 2.8px;
+        w0: ShazamState.wave-0; w1: ShazamState.wave-1;
+        w2: ShazamState.wave-2; w3: ShazamState.wave-3;
+    }
+}
+
+export component ShazamExpanded inherits VerticalLayout {
+    in property <length> card-radius: 11px;
+    spacing: 6px;
+
+    // Row 1: Compact Source selector (PC Audio | Mic) + live status pill
+    HorizontalLayout {
+        height: 24px;
+        spacing: 7px;
+
+        Rectangle {
+            width: 122px; height: 24px;
+            opacity: ShazamState.listening || ShazamState.matching ? 0.55 : 1.0;
+            border-radius: 7px; background: Theme.tab-bar-bg;
+            border-width: 1px; border-color: Theme.card-border;
+
+            HorizontalLayout {
+                padding: 2px; spacing: 2px;
+
+                Rectangle {
+                    horizontal-stretch: 1; border-radius: 5px;
+                    background: ShazamState.source == 0 ? Theme.tab-chip-active : (src0-ta.has-hover ? Theme.tab-chip-hover : transparent);
+                    Text {
+                        text: "PC Audio";
+                        color: ShazamState.source == 0 ? Theme.text-primary : Theme.text-muted;
+                        font-size: 10.5px; font-weight: ShazamState.source == 0 ? 700 : 500;
+                        horizontal-alignment: center; vertical-alignment: center;
+                    }
+                    src0-ta := TouchArea { enabled: !ShazamState.listening && !ShazamState.matching; mouse-cursor: self.enabled ? pointer : default; clicked => { ShazamState.set-source(0); } }
+                }
+
+                Rectangle {
+                    width: 42px; border-radius: 5px;
+                    background: ShazamState.source == 1 ? Theme.tab-chip-active : (src1-ta.has-hover ? Theme.tab-chip-hover : transparent);
+                    Text {
+                        text: "Mic";
+                        color: ShazamState.source == 1 ? Theme.text-primary : Theme.text-muted;
+                        font-size: 10.5px; font-weight: ShazamState.source == 1 ? 700 : 500;
+                        horizontal-alignment: center; vertical-alignment: center;
+                    }
+                    src1-ta := TouchArea { enabled: !ShazamState.listening && !ShazamState.matching; mouse-cursor: self.enabled ? pointer : default; clicked => { ShazamState.set-source(1); } }
+                }
+            }
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+
+        if ShazamState.matching: LoadingDots {
+            active: true;
+            y: (parent.height - self.height) * 0.5;
+            dot-color: #38bdf8;
+            dot-size: 3.5px;
+        }
+
+        if ShazamState.listening || ShazamState.matching: Text {
+            text: ShazamState.silent-hint
+                ? "Silent • Tap orb to stop"
+                : (ShazamState.matching ? "Matching..." : "Hearing audio • Tap orb to stop");
+            color: ShazamState.silent-hint ? #94a3b8 : #7dd3fc;
+            font-size: 10.5px; font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    // Row 2: Central Hero Shazam Orb Stage OR Result Card
+    stage := Rectangle {
+        vertical-stretch: 1;
+        border-radius: root.card-radius;
+        background: Theme.card-bg;
+        border-width: 1px;
+        border-color: (ShazamState.listening || ShazamState.matching)
+            ? (ShazamState.silent-hint ? #64748b44 : #38bdf855)
+            : Theme.card-border;
+        clip: true;
+
+        // ── RESULT VIEW (with compact right-side Shazam orb to scan a new song) ──
+        if ShazamState.has-result && !ShazamState.listening && !ShazamState.matching: HorizontalLayout {
+            padding: 8px;
+            spacing: 10px;
+
+            Rectangle {
+                width: 52px; height: 52px;
+                y: (parent.height - self.height) * 0.5;
+                border-radius: 9px; background: #181c28;
+                border-width: 1px; border-color: #ffffff1c; clip: true;
+
+                if ShazamState.has-cover: Image {
+                    width: 100%; height: 100%;
+                    source: ShazamState.cover; image-fit: cover;
+                }
+                if !ShazamState.has-cover: Image { source: Icons.music; colorize: #38bdf8; width: 22px; height: 22px; image-fit: contain; }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 3px;
+
+                Text {
+                    text: ShazamState.title;
+                    color: #f8fafc; font-size: 13.5px; font-weight: 700; overflow: elide;
+                }
+                Text {
+                    text: ShazamState.genre != ""
+                        ? (ShazamState.artist + "  •  " + ShazamState.genre)
+                        : ShazamState.artist;
+                    color: #94a3b8; font-size: 11px; font-weight: 500; overflow: elide;
+                }
+
+                HorizontalLayout {
+                    height: 21px; spacing: 4px;
+
+                    Rectangle {
+                        width: 44px; height: 21px; border-radius: 6px;
+                        background: cp-ta.has-hover ? Theme.btn-hover : Theme.btn-bg;
+                        border-width: 1px; border-color: Theme.btn-border;
+                        Text { text: "Copy"; color: Theme.text-primary; font-size: 10px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                        cp-ta := TouchArea { mouse-cursor: pointer; clicked => { ShazamState.copy-result(); } }
+                    }
+
+                    Rectangle {
+                        width: 48px; height: 21px; border-radius: 6px;
+                        background: yt-ta.has-hover ? #dc262666 : #7f1d1d44;
+                        border-width: 1px; border-color: #f8717144;
+                        IconLabel { icon: Icons.external; text: "YT"; tint: #fecaca; font-size: 10px; font-weight: 650; }
+                        yt-ta := TouchArea { mouse-cursor: pointer; clicked => { ShazamState.open-youtube(); } }
+                    }
+
+                    Rectangle {
+                        width: 62px; height: 21px; border-radius: 6px;
+                        background: sp-ta.has-hover ? #15803d66 : #14532d44;
+                        border-width: 1px; border-color: #4ade8044;
+                        IconLabel { icon: Icons.external; text: "Spotify"; tint: #bbf7d0; font-size: 10px; font-weight: 650; }
+                        sp-ta := TouchArea { mouse-cursor: pointer; clicked => { ShazamState.open-spotify(); } }
+                    }
+
+                    Rectangle {
+                        width: 64px; height: 21px; border-radius: 6px;
+                        background: sh-ta.has-hover ? #0369a166 : #0c4a6e44;
+                        border-width: 1px; border-color: #38bdf844;
+                        IconLabel { icon: Icons.external; text: "Shazam"; tint: #bae6fd; font-size: 10px; font-weight: 650; }
+                        sh-ta := TouchArea { mouse-cursor: pointer; clicked => { ShazamState.open-shazam(); } }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
+
+            // Compact circular Shazam orb button on the right to start a fresh listen
+            Rectangle {
+                width: 40px; height: 40px;
+                y: (parent.height - self.height) * 0.5;
+                border-radius: 20px;
+                background: rescan-ta.has-hover
+                    ? @linear-gradient(135deg, #38bdf8 0%, #0284c7 100%)
+                    : @linear-gradient(135deg, #0ea5e9 0%, #0369a1 100%);
+                border-width: 1.5px;
+                border-color: rescan-ta.has-hover ? #bae6fdcc : #7dd3fc66;
+
+                ShazamEmblem {
+                    x: 8px; y: 8px; width: 24px; height: 24px;
+                    stroke: #f8fafc;
+                }
+                rescan-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { ShazamState.toggle-listen(); }
+                }
+            }
+        }
+
+        // ── CENTER SHAZAM ORB VIEW (Idle, Listening with Beat Pulse + Ripples, Matching) ──
+        if !ShazamState.has-result || ShazamState.listening || ShazamState.matching: Rectangle {
+            width: 100%; height: 100%;
+            background: transparent;
+
+            property <length> cx: self.width * 0.5;
+            property <length> cy: (self.height - 16px) * 0.5;
+            property <length> base-d: 44px;
+            property <length> orb-d: self.base-d * ShazamState.orb-scale;
+
+            // Ripple Ring 0 (expands outward ONLY while real audio is heard)
+            if ShazamState.ripple-a0 > 0.01: Rectangle {
+                property <length> d: parent.base-d + 76px * ShazamState.ripple-0;
+                x: parent.cx - self.d * 0.5;
+                y: parent.cy - self.d * 0.5;
+                width: self.d; height: self.d;
+                border-radius: self.d * 0.5;
+                background: transparent;
+                border-width: 1.8px;
+                border-color: #38bdf8;
+                opacity: ShazamState.ripple-a0;
+            }
+
+            // Ripple Ring 1
+            if ShazamState.ripple-a1 > 0.01: Rectangle {
+                property <length> d: parent.base-d + 76px * ShazamState.ripple-1;
+                x: parent.cx - self.d * 0.5;
+                y: parent.cy - self.d * 0.5;
+                width: self.d; height: self.d;
+                border-radius: self.d * 0.5;
+                background: transparent;
+                border-width: 1.8px;
+                border-color: #38bdf8;
+                opacity: ShazamState.ripple-a1;
+            }
+
+            // Ripple Ring 2
+            if ShazamState.ripple-a2 > 0.01: Rectangle {
+                property <length> d: parent.base-d + 76px * ShazamState.ripple-2;
+                x: parent.cx - self.d * 0.5;
+                y: parent.cy - self.d * 0.5;
+                width: self.d; height: self.d;
+                border-radius: self.d * 0.5;
+                background: transparent;
+                border-width: 1.8px;
+                border-color: #38bdf8;
+                opacity: ShazamState.ripple-a2;
+            }
+
+            // Soft reactive ambient halo hugging the orb when hearing sound
+            if ShazamState.hearing-sound: Rectangle {
+                property <length> d: parent.orb-d + 10px;
+                x: parent.cx - self.d * 0.5;
+                y: parent.cy - self.d * 0.5;
+                width: self.d; height: self.d;
+                border-radius: self.d * 0.5;
+                background: #38bdf828;
+            }
+
+            // Core clickable Shazam Orb (bounces to music beat; sits completely still when silent)
+            Rectangle {
+                x: parent.cx - parent.orb-d * 0.5;
+                y: parent.cy - parent.orb-d * 0.5;
+                width: parent.orb-d;
+                height: parent.orb-d;
+                border-radius: parent.orb-d * 0.5;
+                background: ShazamState.silent-hint
+                    ? (orb-ta.has-hover ? #334155 : #1e293b)
+                    : ((ShazamState.listening || ShazamState.matching)
+                        ? @linear-gradient(135deg, #38bdf8 0%, #0284c7 100%)
+                        : (orb-ta.has-hover
+                            ? @linear-gradient(135deg, #38bdf8 0%, #0284c7 100%)
+                            : @linear-gradient(135deg, #0ea5e9 0%, #0369a1 100%)));
+                border-width: 1.5px;
+                border-color: ShazamState.silent-hint
+                    ? #64748b88
+                    : ((ShazamState.listening || ShazamState.matching) ? #bae6fdcc : #7dd3fc77);
+
+                ShazamEmblem {
+                    property <length> icon-d: parent.width * 0.58;
+                    x: (parent.width - self.icon-d) * 0.5;
+                    y: (parent.height - self.icon-d) * 0.5;
+                    width: self.icon-d;
+                    height: self.icon-d;
+                    stroke: ShazamState.silent-hint ? #94a3b8 : #f8fafc;
+                }
+
+                orb-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { ShazamState.toggle-listen(); }
+                }
+            }
+
+            // Status label centered underneath the orb
+            Text {
+                x: 10px;
+                y: parent.height - 19px;
+                width: parent.width - 20px;
+                height: 15px;
+                text: ShazamState.silent-hint
+                    ? "Waiting for sound..."
+                    : ShazamState.status;
+                color: ShazamState.silent-hint
+                    ? #94a3b8
+                    : ((ShazamState.listening || ShazamState.matching) ? #bae6fd : #cbd5e1);
+                font-size: 11px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            // Ultra-thin progress indicator along bottom edge while active
+            if ShazamState.listening && !ShazamState.matching: Rectangle {
+                x: 0px;
+                y: parent.height - 2.5px;
+                width: parent.width;
+                height: 2.5px;
+                background: #ffffff12;
+
+                Rectangle {
+                    x: 0px; y: 0px;
+                    width: parent.width * clamp(ShazamState.progress, 0.04, 1.0);
+                    height: 100%;
+                    background: ShazamState.silent-hint ? #64748b : #38bdf8;
+                }
+            }
+            if ShazamState.matching: LoadingBar {
+                x: 0px;
+                y: parent.height - 3px;
+                width: parent.width;
+                bar-height: 3px;
+                active: true;
+                bar-color: #38bdf8;
+            }
+        }
+    }
+
+    // Row 3: Compact Recent History strip (only if history exists)
+    if ShazamState.hist-0 != "": HorizontalLayout {
+        height: 20px;
+        spacing: 5px;
+
+        Text { text: "Recent:"; color: #64748b; font-size: 10.5px; font-weight: 600; vertical-alignment: center; }
+
+        Rectangle {
+            horizontal-stretch: 1; height: 20px; border-radius: 5px;
+            background: h0-ta.has-hover ? Theme.chip-hover : Theme.chip-bg;
+            border-width: 1px; border-color: Theme.chip-border;
+            Text { x: 6px; width: parent.width - 12px; text: ShazamState.hist-0; color: Theme.text-secondary; font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+            h0-ta := TouchArea { enabled: !ShazamState.listening && !ShazamState.matching; mouse-cursor: self.enabled ? pointer : default; clicked => { ShazamState.select-history(0); } }
+        }
+
+        if ShazamState.hist-1 != "": Rectangle {
+            horizontal-stretch: 1; height: 20px; border-radius: 5px;
+            background: h1-ta.has-hover ? Theme.chip-hover : Theme.chip-bg;
+            border-width: 1px; border-color: Theme.chip-border;
+            Text { x: 6px; width: parent.width - 12px; text: ShazamState.hist-1; color: Theme.text-secondary; font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+            h1-ta := TouchArea { enabled: !ShazamState.listening && !ShazamState.matching; mouse-cursor: self.enabled ? pointer : default; clicked => { ShazamState.select-history(1); } }
+        }
+
+        if ShazamState.hist-2 != "": Rectangle {
+            horizontal-stretch: 1; height: 20px; border-radius: 5px;
+            background: h2-ta.has-hover ? Theme.chip-hover : Theme.chip-bg;
+            border-width: 1px; border-color: Theme.chip-border;
+            Text { x: 6px; width: parent.width - 12px; text: ShazamState.hist-2; color: Theme.text-secondary; font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+            h2-ta := TouchArea { enabled: !ShazamState.listening && !ShazamState.matching; mouse-cursor: self.enabled ? pointer : default; clicked => { ShazamState.select-history(2); } }
+        }
+    }
+}

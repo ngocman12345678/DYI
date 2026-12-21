@@ -1,0 +1,262 @@
+import { Icons } from "shared/icons.slint";
+import { Theme } from "shared/theme.slint";
+
+component MenuIcon inherits Image {
+    in property <int> kind;
+    in property <color> stroke-color;
+    width: 16px;
+    height: 16px;
+    source: [Icons.window, Icons.top, Icons.add, Icons.pin, Icons.folder, Icons.close, Icons.settings, Icons.activity, Icons.end, Icons.power, Icons.reset][root.kind];
+    colorize: root.stroke-color;
+    image-fit: contain;
+}
+
+component MenuItemButton inherits Rectangle {
+    in property <string> label;
+    in property <int> icon-kind: 0;
+    in property <string> badge: "";
+    in property <bool> active: false;
+    in property <bool> danger: false;
+    callback clicked;
+
+    height: 33px;
+    border-radius: 8px;
+    background: ta.has-hover
+        ? (root.danger ? #ef444444 : Theme.tab-chip-active)
+        : (root.active ? #3b82f630 : transparent);
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 9px;
+
+        MenuIcon {
+            kind: root.icon-kind;
+            y: (parent.height - self.height) * 0.5;
+            stroke-color: root.danger
+                ? #f87171
+                : (root.active ? #38bdf8 : (ta.has-hover ? #f8fafc : #94a3b8));
+        }
+
+        Text {
+            text: root.label;
+            color: root.danger ? #fca5a5 : (root.active ? #93c5fd : #f1f5f9);
+            font-size: 13px;
+            font-weight: root.active ? 650 : 500;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+
+        if root.badge != "": Text {
+            text: root.badge;
+            color: root.active ? #38bdf8 : #64748b;
+            font-size: 11px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component DockMenuWindow inherits Window {
+    title: "Dock Context Menu";
+    width: 232px;
+    height: 304px;
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+
+    in property <bool> is-dock-bg-menu: false;
+    in property <bool> power-menu: false;
+    callback request-power(bool);
+    in property <string> app-name: "App";
+    in property <bool> is-running: true;
+    in property <bool> is-focused: false;
+    in property <bool> is-pinned: false;
+    in property <bool> is-topmost: false;
+    in property <bool> has-exe: true;
+
+    callback action-open-settings();
+    callback action-open-task-manager();
+    callback action-focus-toggle();
+    callback action-toggle-topmost();
+    callback action-new-window();
+    callback action-toggle-pin();
+    callback action-open-location();
+    callback action-close-window();
+    callback action-end-task();
+    callback close-menu();
+
+    FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape) {
+                root.close-menu();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    // ─── A. DOCK EMPTY-AREA MENU (Compact, bottom-aligned right above Dock) ───
+    if root.is-dock-bg-menu: Rectangle {
+        x: 16px;
+        y: parent.height - 126px;
+        width: parent.width - 32px;
+        height: 120px;
+        border-radius: 14px;
+        background: Theme.menu-bg;
+        border-width: Theme.is-glass ? 0px : 1px;
+        border-color: Theme.popup-border;
+
+        VerticalLayout {
+            padding: 8px;
+            spacing: 4px;
+
+            HorizontalLayout {
+                height: 24px;
+                padding-left: 8px;
+                padding-right: 8px;
+
+                Text {
+                    text: root.power-menu ? "Power options" : "Glass Dock";
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.divider; }
+
+            MenuItemButton {
+                icon-kind: root.power-menu ? 10 : 7;
+                label: root.power-menu ? "Restart…" : "Task Manager";
+                clicked => {
+                    if (root.power-menu) { root.request-power(true); }
+                    else { root.action-open-task-manager(); }
+                }
+            }
+
+            MenuItemButton {
+                icon-kind: root.power-menu ? 9 : 6;
+                label: root.power-menu ? "Shut down…" : "Settings";
+                danger: root.power-menu;
+                clicked => {
+                    if (root.power-menu) { root.request-power(false); }
+                    else { root.action-open-settings(); }
+                }
+            }
+        }
+    }
+
+    // ─── B. APP ICON CONTEXT MENU ───
+    if !root.is-dock-bg-menu: Rectangle {
+        x: 4px;
+        y: 4px;
+        width: parent.width - 8px;
+        height: parent.height - 8px;
+        border-radius: 14px;
+        background: Theme.menu-bg;
+        border-width: Theme.is-glass ? 0px : 1px;
+        border-color: Theme.popup-border;
+
+        VerticalLayout {
+            padding: 8px;
+            spacing: 2px;
+
+            // Header
+            HorizontalLayout {
+                height: 28px;
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 7px;
+
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    y: (parent.height - self.height) * 0.5;
+                    border-radius: 4px;
+                    background: root.is-topmost ? #38bdf8 : (root.is-running ? #34d399 : #60a5fa);
+                }
+
+                Text {
+                    text: root.app-name;
+                    color: #f8fafc;
+                    font-size: 13.5px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+
+                Text {
+                    text: root.is-running ? (root.is-topmost ? "TOP" : "LIVE") : "PIN";
+                    color: root.is-topmost ? #38bdf8 : (root.is-running ? #34d399 : #60a5fa);
+                    font-size: 10.5px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.divider; }
+
+            if root.is-running: MenuItemButton {
+                icon-kind: 0;
+                label: root.is-focused ? "Minimize Window" : "Bring to Front";
+                clicked => { root.action-focus-toggle(); }
+            }
+
+            if root.is-running: MenuItemButton {
+                icon-kind: 1;
+                label: "Always on Top";
+                badge: root.is-topmost ? "ON" : "OFF";
+                active: root.is-topmost;
+                clicked => { root.action-toggle-topmost(); }
+            }
+
+            if root.has-exe: MenuItemButton {
+                icon-kind: 2;
+                label: root.is-running ? "New Window" : "Launch App";
+                clicked => { root.action-new-window(); }
+            }
+
+            if root.has-exe: MenuItemButton {
+                icon-kind: 3;
+                label: root.is-pinned ? "Unpin from Dock" : "Pin to Dock";
+                badge: root.is-pinned ? "PIN" : "";
+                active: root.is-pinned;
+                clicked => { root.action-toggle-pin(); }
+            }
+
+            if root.has-exe: MenuItemButton {
+                icon-kind: 4;
+                label: "Open File Location";
+                clicked => { root.action-open-location(); }
+            }
+
+            if root.is-running: Rectangle { height: 1px; background: Theme.divider; }
+
+            if root.is-running: MenuItemButton {
+                icon-kind: 5;
+                label: "Close Window";
+                danger: true;
+                clicked => { root.action-close-window(); }
+            }
+
+            if root.is-running: MenuItemButton {
+                icon-kind: 8;
+                label: "End Task";
+                badge: "KILL";
+                danger: true;
+                clicked => { root.action-end-task(); }
+            }
+        }
+    }
+}

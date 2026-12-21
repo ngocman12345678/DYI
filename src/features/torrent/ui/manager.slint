@@ -1,0 +1,1138 @@
+import { Icons, IconLabel } from "shared/icons.slint";
+import { Theme } from "shared/theme.slint";
+import { LoadingBar, LoadingDots } from "shared/components.slint";
+
+export struct TorrentRowModel {
+    gid: string,
+    name: string,
+    status: string, // "active" | "paused" | "waiting" | "complete" | "error"
+    progress: float,
+    pct-text: string,
+    speed-text: string,
+    up-speed-text: string,
+    size-text: string,
+    peers-text: string,
+    eta-text: string,
+    selected: bool,
+}
+
+export struct TorrentFileRowModel {
+    index: int, // 1-based aria2 index
+    path: string,
+    size-text: string,
+    pct-text: string,
+    progress: float,
+    selected: bool,
+}
+
+component MgrChip inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> active: false;
+    in property <color> active-bg: #3b82f6;
+    in property <color> active-border: #60a5fa88;
+    in property <color> active-fg: #ffffff;
+    in property <bool> accent-light: false;
+    callback clicked;
+
+    height: 27px;
+    border-radius: 8px;
+    background: root.accent-light
+        ? (ta.has-hover ? #ffffff : #e2e8f0)
+        : (root.active ? root.active-bg : (ta.has-hover ? Theme.btn-hover : Theme.btn-bg));
+    border-width: 1px;
+    border-color: root.accent-light
+        ? #ffffff44
+        : (root.active ? root.active-border : Theme.btn-border);
+
+    animate background { duration: 90ms; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    IconLabel {
+        icon: root.icon;
+        text: root.label;
+        tint: root.accent-light
+            ? #090a0d
+            : (root.active ? root.active-fg : #cbd5e1);
+        font-size: 11px;
+        font-weight: (root.active || root.accent-light) ? 700 : 600;
+    }
+}
+
+component CheckBadge inherits Rectangle {
+    in property <bool> checked: true;
+
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    background: root.checked ? #10b981 : #161a24;
+    border-width: 1px;
+    border-color: root.checked ? #34d399 : #ffffff30;
+
+    if root.checked: Image { source: Icons.check; colorize: #04130d; width: 11px; height: 11px; image-fit: contain; }
+}
+
+export component TorrentManagerWindow inherits Window {
+    title: "GlassIsland Torrent Manager";
+    width: 680px;
+    height: 470px;
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+
+    // Engine & global telemetry
+    in property <bool> tools-ok: false;
+    in property <bool> installing: false;
+    in property <bool> browser-linked: false;
+    in property <int> filter-mode: 0; // 0=All, 1=Active, 2=Paused, 3=Done
+    in property <int> active-count: 0;
+    in property <int> total-count: 0;
+    in property <string> total-dl-speed: "0 B/s";
+    in property <string> total-ul-speed: "0 B/s";
+    in property <string> status-text: "Drop .torrent onto DYI or here, paste Magnet, or link browser";
+
+    // Main list & selected torrent inspector
+    in property <[TorrentRowModel]> tasks: [];
+    in property <bool> has-selected: false;
+    in property <string> sel-name: "";
+    in property <string> sel-status: "";
+    in property <string> sel-save-dir: "";
+    in property <string> sel-info-hash: "";
+    in property <string> sel-size: "0 B";
+    in property <string> sel-dl-speed: "0 B/s";
+    in property <string> sel-ul-speed: "0 B/s";
+    in property <string> sel-peers: "";
+    in property <string> sel-eta: "--";
+    in property <[TorrentFileRowModel]> selected-files: [];
+    in-out property <int> detail-tab: 0; // 0=Files, 1=Info
+
+    // uTorrent-style Add / Inspect modal state
+    in property <bool> pending-active: false;
+    in property <bool> pending-loading-meta: false;
+    in property <bool> pending-is-magnet: false;
+    in property <string> pending-name: "";
+    in property <string> pending-info-hash: "";
+    in property <string> pending-total-size: "0 B";
+    in property <string> pending-selected-size: "0 B";
+    in property <int> pending-selected-count: 0;
+    in property <string> pending-save-dir: "";
+    in property <string> pending-tracker-info: "";
+    in property <[TorrentFileRowModel]> pending-files: [];
+
+    // Actions
+    callback install-tools();
+    callback pick-torrent();
+    callback paste-magnet();
+    callback toggle-browser-link();
+    callback open-folder();
+    callback close-manager();
+
+    callback set-filter(int);
+    callback select-task(string);
+    callback toggle-pause-gid(string);
+    callback remove-gid(string);
+    callback toggle-active-file(int);
+
+    callback pick-save-dir();
+    callback toggle-pending-file(int);
+    callback select-all-pending(bool);
+    callback confirm-pending();
+    callback quick-start-pending();
+    callback cancel-pending();
+
+    FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape) {
+                if (root.pending-active) {
+                    root.cancel-pending();
+                } else {
+                    root.close-manager();
+                }
+                return accept;
+            }
+            reject
+        }
+    }
+
+    Rectangle {
+        x: 6px;
+        y: 6px;
+        width: parent.width - 12px;
+        height: parent.height - 12px;
+        border-radius: 18px;
+        background: Theme.popup-bg;
+        border-width: Theme.is-glass ? 0px : 1px;
+        border-color: Theme.popup-border;
+        clip: true;
+
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
+            spacing: 0px;
+
+            // ─── TOP HEADER BAR ───
+            Rectangle {
+                height: 48px;
+                background: Theme.sidebar-bg;
+
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 12px;
+                    spacing: 7px;
+
+                    Rectangle {
+                        width: 9px;
+                        height: 9px;
+                        y: (parent.height - self.height) * 0.5;
+                        border-radius: 4.5px;
+                        background: root.active-count > 0 ? #10b981 : #38bdf8;
+                    }
+
+                    Text {
+                        text: "Torrent Manager";
+                        color: #f8fafc;
+                        font-size: 13.5px;
+                        font-weight: 750;
+                        vertical-alignment: center;
+                    }
+
+                    if root.total-count > 0: Rectangle {
+                        width: 44px;
+                        height: 20px;
+                        y: (parent.height - self.height) * 0.5;
+                        border-radius: 10px;
+                        background: Theme.btn-bg;
+                        border-width: 1px;
+                        border-color: Theme.btn-border;
+
+                        Text {
+                            text: root.active-count + "/" + root.total-count;
+                            color: root.active-count > 0 ? #34d399 : #94a3b8;
+                            font-size: 10px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    MgrChip {
+                        y: (parent.height - self.height) * 0.5;
+                        width: 78px;
+                        icon: Icons.add; label: ".torrent";
+                        accent-light: true;
+                        clicked => { root.pick-torrent(); }
+                    }
+
+                    MgrChip {
+                        y: (parent.height - self.height) * 0.5;
+                        width: 74px;
+                        icon: Icons.add; label: "Magnet";
+                        clicked => { root.paste-magnet(); }
+                    }
+
+                    MgrChip {
+                        y: (parent.height - self.height) * 0.5;
+                        width: 112px;
+                        label: root.browser-linked ? "Browser: ON" : "Link Browser";
+                        active: root.browser-linked;
+                        active-bg: #10b98128;
+                        active-border: #34d39977;
+                        active-fg: #6ee7b7;
+                        clicked => { root.toggle-browser-link(); }
+                    }
+
+                    Rectangle {
+                        width: 27px;
+                        height: 27px;
+                        y: (parent.height - self.height) * 0.5;
+                        border-radius: 8px;
+                        background: cls-ta.has-hover ? #ef444444 : Theme.btn-bg;
+                        border-width: 1px;
+                        border-color: cls-ta.has-hover ? #f8717166 : Theme.btn-border;
+
+                        Image { source: Icons.close; colorize: cls-ta.has-hover ? #fecaca : Theme.text-secondary; width: 14.5px; height: 14.5px; image-fit: contain; }
+
+                        cls-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.close-manager(); }
+                        }
+                    }
+                }
+            }
+
+            if !(root.installing || root.pending-loading-meta): Rectangle { height: 1px; background: #ffffff14; }
+            if root.installing || root.pending-loading-meta: LoadingBar { active: true; bar-height: 2px; bar-color: #38bdf8; }
+
+            // ─── ENGINE NOT INSTALLED (only when no pending .torrent preview) ───
+            if !root.tools-ok && !root.pending-active: VerticalLayout {
+                vertical-stretch: 1;
+                alignment: center;
+                spacing: 10px;
+                padding: 24px;
+
+                Text {
+                    text: root.installing ? "Downloading portable aria2c..." : "Install BitTorrent Engine (aria2c)";
+                    color: #f8fafc;
+                    font-size: 16px;
+                    font-weight: 750;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: root.status-text;
+                    color: #94a3b8;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+
+                Text {
+                    text: "Portable ~2.3 MB · Stored in %LOCALAPPDATA%\\dyi-lab\\tools · 0% CPU when idle";
+                    color: #64748b;
+                    font-size: 11px;
+                    horizontal-alignment: center;
+                }
+
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 220px;
+                        height: 36px;
+                        border-radius: 10px;
+                        background: root.installing ? #3b82f6 : (setup-ta.has-hover ? #ffffff : #e2e8f0);
+
+                        Text {
+                            text: root.installing ? "Installing (~2.3 MB)..." : "Install aria2c (1-Click)";
+                            color: root.installing ? #ffffff : #090a0d;
+                            font-size: 12.5px;
+                            font-weight: 750;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        setup-ta := TouchArea {
+                            enabled: !root.installing;
+                            mouse-cursor: pointer;
+                            clicked => { root.install-tools(); }
+                        }
+                    }
+                }
+
+                if root.installing: HorizontalLayout {
+                    alignment: center;
+                    LoadingBar {
+                        width: 240px;
+                        bar-height: 4px;
+                        active: true;
+                        bar-color: #38bdf8;
+                    }
+                }
+            }
+
+            // ─── VIEW A: uTORRENT-STYLE ADD / INSPECT MODAL ───
+            if root.pending-active: VerticalLayout {
+                vertical-stretch: 1;
+                padding: 14px;
+                spacing: 9px;
+
+                // Top metadata summary card
+                Rectangle {
+                    border-radius: 12px;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: #38bdf844;
+
+                    VerticalLayout {
+                        padding: 11px;
+                        spacing: 7px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            Rectangle {
+                                width: 64px;
+                                height: 20px;
+                                y: (parent.height - self.height) * 0.5;
+                                border-radius: 6px;
+                                background: root.pending-is-magnet ? #f59e0b28 : #10b98128;
+                                border-width: 1px;
+                                border-color: root.pending-is-magnet ? #fbbf2466 : #34d39966;
+
+                                Text {
+                                    text: root.pending-is-magnet ? "MAGNET" : ".TORRENT";
+                                    color: root.pending-is-magnet ? #fcd34d : #6ee7b7;
+                                    font-size: 9.5px;
+                                    font-weight: 800;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Text {
+                                min-width: 0px;
+                                horizontal-stretch: 1;
+                                text: root.pending-name;
+                                color: #f8fafc;
+                                font-size: 13.5px;
+                                font-weight: 750;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+
+                            Text {
+                                min-width: 0px;
+                                horizontal-stretch: 1;
+                                text: root.pending-tracker-info;
+                                color: #94a3b8;
+                                font-size: 11px;
+                                overflow: elide;
+                            }
+
+                            if root.pending-info-hash != "": Text {
+                                text: "Hash: " + root.pending-info-hash;
+                                color: #64748b;
+                                font-size: 10.5px;
+                                overflow: elide;
+                                max-width: 240px;
+                            }
+                        }
+
+                        // Save folder selector row
+                        HorizontalLayout {
+                            height: 28px;
+                            spacing: 8px;
+
+                            Text {
+                                text: "Save to:";
+                                color: #94a3b8;
+                                font-size: 11px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                height: 27px;
+                                border-radius: 7px;
+                                background: Theme.card-bg-deep;
+                                border-width: 1px;
+                                border-color: Theme.btn-border;
+                                clip: true;
+
+                                Text {
+                                    x: 9px;
+                                    width: parent.width - 18px;
+                                    height: 100%;
+                                    text: root.pending-save-dir;
+                                    color: #e2e8f0;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+
+                            MgrChip {
+                                width: 76px;
+                                label: "Browse...";
+                                clicked => { root.pick-save-dir(); }
+                            }
+                        }
+                    }
+                }
+
+                // File selection header
+                HorizontalLayout {
+                    height: 24px;
+                    spacing: 8px;
+
+                    Text {
+                        text: root.pending-loading-meta
+                            ? "Fetching torrent file list..."
+                            : ("Files (" + root.pending-files.length + ") · Selected " + root.pending-selected-size + " / " + root.pending-total-size);
+                        color: #cbd5e1;
+                        font-size: 11.5px;
+                        font-weight: 650;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    if !root.pending-loading-meta && root.pending-files.length > 0: MgrChip {
+                        width: 44px;
+                        height: 22px;
+                        label: "All";
+                        clicked => { root.select-all-pending(true); }
+                    }
+
+                    if !root.pending-loading-meta && root.pending-files.length > 0: MgrChip {
+                        width: 50px;
+                        height: 22px;
+                        label: "None";
+                        clicked => { root.select-all-pending(false); }
+                    }
+                }
+
+                // File checklist container
+                Rectangle {
+                    vertical-stretch: 1;
+                    min-width: 0px;
+                    border-radius: 11px;
+                    background: Theme.card-bg-deep;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    clip: true;
+
+                    if root.pending-loading-meta: VerticalLayout {
+                        width: 100%;
+                        height: 100%;
+                        alignment: center;
+                        spacing: 9px;
+                        padding: 18px;
+
+                        HorizontalLayout {
+                            alignment: center;
+                            LoadingDots {
+                                active: true;
+                                dot-color: #38bdf8;
+                                dot-size: 5px;
+                            }
+                        }
+
+                        Text {
+                            text: "Connecting to DHT & Trackers for file metadata...";
+                            color: #93c5fd;
+                            font-size: 13px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                        }
+
+                        HorizontalLayout {
+                            alignment: center;
+                            LoadingBar {
+                                width: 260px;
+                                bar-height: 4px;
+                                active: true;
+                                bar-color: #38bdf8;
+                            }
+                        }
+
+                        Text {
+                            text: "Wait a moment to pick individual files, or click Quick Start below to download immediately.";
+                            color: #64748b;
+                            font-size: 11px;
+                            horizontal-alignment: center;
+                        }
+                    }
+
+                    if !root.pending-loading-meta: Flickable {
+                        width: 100%;
+                        height: 100%;
+                        content-height: max(self.height, root.pending-files.length * 32px + 12px);
+
+                        VerticalLayout {
+                            x: 6px;
+                            y: 6px;
+                            width: parent.width - 12px;
+                            spacing: 2px;
+                            alignment: start;
+
+                            for f[idx] in root.pending-files: Rectangle {
+                                height: 30px;
+                                border-radius: 7px;
+                                background: pf-ta.has-hover ? Theme.tab-chip-hover : (f.selected ? Theme.card-bg : transparent);
+
+                                pf-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.toggle-pending-file(idx); }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 10px;
+                                    spacing: 8px;
+
+                                    CheckBadge {
+                                        y: (parent.height - self.height) * 0.5;
+                                        checked: f.selected;
+                                    }
+
+                                    Text {
+                                        min-width: 0px;
+                                        horizontal-stretch: 1;
+                                        text: f.path;
+                                        color: f.selected ? #f1f5f9 : #64748b;
+                                        font-size: 11.5px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+
+                                    Text {
+                                        text: f.size-text;
+                                        color: f.selected ? #94a3b8 : #475569;
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Bottom action row
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 8px;
+
+                    MgrChip {
+                        width: 82px;
+                        height: 32px;
+                        label: "Cancel";
+                        clicked => { root.cancel-pending(); }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    if !root.tools-ok: MgrChip {
+                        width: 168px;
+                        height: 32px;
+                        label: root.installing ? "Installing aria2c..." : "Install aria2c First";
+                        active: true;
+                        active-bg: #f59e0b33;
+                        active-border: #fbbf2477;
+                        active-fg: #fde68a;
+                        clicked => {
+                            if (!root.installing) { root.install-tools(); }
+                        }
+                    }
+
+                    if root.tools-ok && root.pending-loading-meta: MgrChip {
+                        width: 138px;
+                        height: 32px;
+                        icon: Icons.bolt; label: "Quick Start";
+                        active: true;
+                        active-bg: #2563eb;
+                        active-border: #60a5fa88;
+                        active-fg: #ffffff;
+                        clicked => { root.quick-start-pending(); }
+                    }
+
+                    if root.tools-ok && !root.pending-loading-meta: Rectangle {
+                        width: 156px;
+                        height: 32px;
+                        border-radius: 9px;
+                        background: root.pending-selected-count > 0
+                            ? (start-ta.has-hover ? #34d399 : #10b981)
+                            : #1e2433;
+                        border-width: 1px;
+                        border-color: root.pending-selected-count > 0 ? #6ee7b788 : #ffffff18;
+
+                        Text {
+                            text: root.pending-selected-count > 0 ? "Start Download" : "Select >= 1 file";
+                            color: root.pending-selected-count > 0 ? #03150e : #64748b;
+                            font-size: 12px;
+                            font-weight: 750;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        start-ta := TouchArea {
+                            enabled: root.pending-selected-count > 0;
+                            mouse-cursor: root.pending-selected-count > 0 ? pointer : default;
+                            clicked => { root.confirm-pending(); }
+                        }
+                    }
+                }
+            }
+
+            // ─── VIEW B: MAIN uTORRENT MANAGER ───
+            if !root.pending-active && root.tools-ok: VerticalLayout {
+                vertical-stretch: 1;
+                padding: 12px;
+                spacing: 8px;
+
+                // Filter & global speed toolbar
+                HorizontalLayout {
+                    height: 28px;
+                    spacing: 5px;
+
+                    MgrChip {
+                        width: 48px;
+                        label: "All";
+                        active: root.filter-mode == 0;
+                        clicked => { root.set-filter(0); }
+                    }
+                    MgrChip {
+                        width: 60px;
+                        label: "Active";
+                        active: root.filter-mode == 1;
+                        active-bg: #10b98133;
+                        active-border: #34d39977;
+                        active-fg: #6ee7b7;
+                        clicked => { root.set-filter(1); }
+                    }
+                    MgrChip {
+                        width: 62px;
+                        label: "Paused";
+                        active: root.filter-mode == 2;
+                        active-bg: #f59e0b33;
+                        active-border: #fbbf2477;
+                        active-fg: #fcd34d;
+                        clicked => { root.set-filter(2); }
+                    }
+                    MgrChip {
+                        width: 54px;
+                        label: "Done";
+                        active: root.filter-mode == 3;
+                        active-bg: #0284c733;
+                        active-border: #38bdf877;
+                        active-fg: #7dd3fc;
+                        clicked => { root.set-filter(3); }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    IconLabel { icon: Icons.download; text: root.total-dl-speed; tint: root.active-count > 0 ? #34d399 : #64748b; }
+                    IconLabel { icon: Icons.upload; text: root.total-ul-speed; tint: root.active-count > 0 ? #34d399 : #64748b; }
+
+                    MgrChip {
+                        width: 62px;
+                        label: "Folder";
+                        clicked => { root.open-folder(); }
+                    }
+                }
+
+                // Top pane: Multi-Torrent List
+                Rectangle {
+                    height: 178px;
+                    min-width: 0px;
+                    border-radius: 11px;
+                    background: Theme.card-bg-deep;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    clip: true;
+
+                    if root.tasks.length == 0: VerticalLayout {
+                        width: 100%;
+                        height: 100%;
+                        alignment: center;
+                        spacing: 5px;
+                        padding: 16px;
+
+                        Text {
+                            text: root.total-count == 0 ? "No torrents in queue" : "No torrents match this filter";
+                            color: #cbd5e1;
+                            font-size: 13px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                        }
+
+                        Text {
+                            text: "Drag & drop a .torrent file onto DYI or this window · Paste Magnet · Enable Link Browser";
+                            color: #64748b;
+                            font-size: 11px;
+                            horizontal-alignment: center;
+                        }
+
+                        if root.status-text != "": Text {
+                            text: root.status-text;
+                            color: #38bdf8;
+                            font-size: 10.5px;
+                            horizontal-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+
+                    if root.tasks.length > 0: Flickable {
+                        width: 100%;
+                        height: 100%;
+                        content-height: max(self.height, root.tasks.length * 46px + 10px);
+
+                        VerticalLayout {
+                            x: 6px;
+                            y: 5px;
+                            width: parent.width - 12px;
+                            spacing: 4px;
+                            alignment: start;
+
+                            for t in root.tasks: Rectangle {
+                                height: 42px;
+                                border-radius: 9px;
+                                background: t.selected
+                                    ? (Theme.is-glass ? #38bdf838 : #162033)
+                                    : (row-ta.has-hover ? Theme.tab-chip-hover : Theme.card-bg);
+                                border-width: 1px;
+                                border-color: t.selected ? #38bdf866 : Theme.divider-soft;
+                                clip: true;
+
+                                // Row selection sits underneath inline action buttons
+                                row-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.select-task(t.gid); }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 8px;
+                                    spacing: 8px;
+
+                                    Rectangle {
+                                        width: 8px;
+                                        height: 8px;
+                                        y: (parent.height - self.height) * 0.5;
+                                        border-radius: 4px;
+                                        background: t.status == "active"
+                                            ? #10b981
+                                            : (t.status == "paused" ? #f59e0b
+                                            : (t.status == "complete" ? #38bdf8
+                                            : (t.status == "error" ? #ef4444 : #64748b)));
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        alignment: center;
+                                        spacing: 2px;
+
+                                        Text {
+                                            min-width: 0px;
+                                            text: t.name;
+                                            color: #f8fafc;
+                                            font-size: 12px;
+                                            font-weight: 650;
+                                            overflow: elide;
+                                        }
+
+                                        HorizontalLayout {
+                                            spacing: 8px;
+
+                                            Text {
+                                                text: t.size-text;
+                                                color: #94a3b8;
+                                                font-size: 10px;
+                                            }
+
+                                            if t.status == "active": IconLabel { icon: Icons.download; text: t.speed-text; tint: #34d399; font-size: 10px; }
+
+                                            if t.peers-text != "": Text {
+                                                text: t.peers-text;
+                                                color: #93c5fd;
+                                                font-size: 10px;
+                                            }
+
+                                            if t.status == "active" && t.eta-text != "--": Text {
+                                                text: "ETA " + t.eta-text;
+                                                color: #64748b;
+                                                font-size: 10px;
+                                            }
+                                        }
+                                    }
+
+                                    // Compact inline progress bar + %
+                                    VerticalLayout {
+                                        width: 86px;
+                                        alignment: center;
+                                        spacing: 3px;
+
+                                        Text {
+                                            text: t.status == "complete" ? "100% · Done" : t.pct-text;
+                                            color: t.status == "complete" ? #38bdf8 : (t.status == "paused" ? #fbbf24 : #34d399);
+                                            font-size: 10px;
+                                            font-weight: 700;
+                                            horizontal-alignment: right;
+                                        }
+
+                                        Rectangle {
+                                            height: 5px;
+                                            border-radius: 2.5px;
+                                            background: #ffffff18;
+                                            clip: true;
+
+                                            Rectangle {
+                                                x: 0px;
+                                                y: 0px;
+                                                width: parent.width * clamp(t.progress, 0.0, 1.0);
+                                                height: 100%;
+                                                border-radius: 2.5px;
+                                                background: t.status == "complete"
+                                                    ? #38bdf8
+                                                    : (t.status == "paused" ? #f59e0b
+                                                    : (t.status == "error" ? #ef4444 : #10b981));
+                                            }
+                                        }
+                                    }
+
+                                    if t.status == "active" || t.status == "paused" || t.status == "waiting": Rectangle {
+                                        width: 26px;
+                                        height: 24px;
+                                        y: (parent.height - self.height) * 0.5;
+                                        border-radius: 6px;
+                                        background: pp-ta.has-hover ? Theme.btn-hover : Theme.btn-bg;
+                                        border-width: 1px;
+                                        border-color: Theme.btn-border;
+
+                                        Image { source: t.status == "active" ? Icons.pause : Icons.play; colorize: Theme.text-primary; width: 11px; height: 11px; image-fit: contain; }
+
+                                        pp-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.toggle-pause-gid(t.gid); }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        width: 24px;
+                                        height: 24px;
+                                        y: (parent.height - self.height) * 0.5;
+                                        border-radius: 6px;
+                                        background: rm-ta.has-hover ? #ef444444 : Theme.btn-bg;
+                                        border-width: 1px;
+                                        border-color: rm-ta.has-hover ? #f8717166 : Theme.btn-border;
+
+                                        Image { source: Icons.close; colorize: rm-ta.has-hover ? #fecaca : Theme.text-secondary; width: 13.5px; height: 13.5px; image-fit: contain; }
+
+                                        rm-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.remove-gid(t.gid); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Bottom pane: uTorrent Details Inspector (Files | Info)
+                Rectangle {
+                    vertical-stretch: 1;
+                    min-width: 0px;
+                    border-radius: 11px;
+                    background: Theme.card-bg-deep;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    clip: true;
+
+                    VerticalLayout {
+                        width: 100%;
+                        height: 100%;
+                        spacing: 0px;
+
+                        // Inspector sub-tab bar
+                        Rectangle {
+                            height: 30px;
+                            background: Theme.tab-bar-bg;
+
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 10px;
+                                spacing: 6px;
+
+                                MgrChip {
+                                    y: (parent.height - self.height) * 0.5;
+                                    width: 78px;
+                                    height: 22px;
+                                    label: "Files (" + root.selected-files.length + ")";
+                                    active: root.detail-tab == 0;
+                                    clicked => { root.detail-tab = 0; }
+                                }
+
+                                MgrChip {
+                                    y: (parent.height - self.height) * 0.5;
+                                    width: 56px;
+                                    height: 22px;
+                                    label: "Info";
+                                    active: root.detail-tab == 1;
+                                    clicked => { root.detail-tab = 1; }
+                                }
+
+                                Text {
+                                    min-width: 0px;
+                                    horizontal-stretch: 1;
+                                    text: root.status-text;
+                                    color: #64748b;
+                                    font-size: 10.5px;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: #ffffff12; }
+
+                        // TAB 0: LIVE FILES PANEL (checkboxes + per-file %)
+                        if root.detail-tab == 0: Rectangle {
+                            vertical-stretch: 1;
+                            min-width: 0px;
+                            background: transparent;
+                            clip: true;
+
+                            if !root.has-selected || root.selected-files.length == 0: Text {
+                                width: 100%;
+                                height: 100%;
+                                text: root.has-selected
+                                    ? "Waiting for file list from torrent metadata..."
+                                    : "Select a torrent above to inspect & toggle its files";
+                                color: #64748b;
+                                font-size: 11.5px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+
+                            if root.has-selected && root.selected-files.length > 0: Flickable {
+                                width: 100%;
+                                height: 100%;
+                                content-height: max(self.height, root.selected-files.length * 30px + 8px);
+
+                                VerticalLayout {
+                                    x: 6px;
+                                    y: 4px;
+                                    width: parent.width - 12px;
+                                    spacing: 2px;
+                                    alignment: start;
+
+                                    for f in root.selected-files: Rectangle {
+                                        height: 28px;
+                                        border-radius: 6px;
+                                        background: af-ta.has-hover ? Theme.tab-chip-hover : Theme.card-bg;
+
+                                        af-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.toggle-active-file(f.index); }
+                                        }
+
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            spacing: 8px;
+
+                                            CheckBadge {
+                                                y: (parent.height - self.height) * 0.5;
+                                                checked: f.selected;
+                                            }
+
+                                            Text {
+                                                min-width: 0px;
+                                                horizontal-stretch: 1;
+                                                text: f.path;
+                                                color: f.selected ? #e2e8f0 : #64748b;
+                                                font-size: 11px;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+
+                                            Rectangle {
+                                                width: 54px;
+                                                height: 5px;
+                                                y: (parent.height - self.height) * 0.5;
+                                                border-radius: 2.5px;
+                                                background: #ffffff16;
+                                                clip: true;
+
+                                                Rectangle {
+                                                    x: 0px;
+                                                    y: 0px;
+                                                    width: parent.width * clamp(f.progress, 0.0, 1.0);
+                                                    height: 100%;
+                                                    border-radius: 2.5px;
+                                                    background: f.progress >= 0.999 ? #38bdf8 : #10b981;
+                                                }
+                                            }
+
+                                            Text {
+                                                width: 34px;
+                                                text: f.pct-text;
+                                                color: f.progress >= 0.999 ? #38bdf8 : #94a3b8;
+                                                font-size: 10px;
+                                                font-weight: 700;
+                                                horizontal-alignment: right;
+                                                vertical-alignment: center;
+                                            }
+
+                                            Text {
+                                                width: 62px;
+                                                text: f.size-text;
+                                                color: #64748b;
+                                                font-size: 10px;
+                                                horizontal-alignment: right;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // TAB 1: INFO PANEL
+                        if root.detail-tab == 1: Rectangle {
+                            vertical-stretch: 1;
+                            min-width: 0px;
+                            background: transparent;
+
+                            if !root.has-selected: Text {
+                                width: 100%;
+                                height: 100%;
+                                text: "Select a torrent above to view detailed info";
+                                color: #64748b;
+                                font-size: 11.5px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+
+                            if root.has-selected: VerticalLayout {
+                                padding: 10px;
+                                spacing: 7px;
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { width: 68px; text: "Name"; color: #64748b; font-size: 11px; font-weight: 600; }
+                                    Text { min-width: 0px; horizontal-stretch: 1; text: root.sel-name; color: #f8fafc; font-size: 11px; font-weight: 650; overflow: elide; }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { width: 68px; text: "Save Path"; color: #64748b; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                    Text { min-width: 0px; horizontal-stretch: 1; text: root.sel-save-dir; color: #cbd5e1; font-size: 11px; vertical-alignment: center; overflow: elide; }
+                                    MgrChip {
+                                        width: 54px;
+                                        height: 20px;
+                                        label: "Open";
+                                        clicked => { root.open-folder(); }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { width: 68px; text: "InfoHash"; color: #64748b; font-size: 11px; font-weight: 600; }
+                                    Text { min-width: 0px; horizontal-stretch: 1; text: root.sel-info-hash != "" ? root.sel-info-hash : "N/A (HTTP / Metadata pending)"; color: #93c5fd; font-size: 10.5px; overflow: elide; }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 14px;
+                                    Text { text: "Status: " + root.sel-status; color: #cbd5e1; font-size: 11px; }
+                                    Text { text: "Size: " + root.sel-size; color: #cbd5e1; font-size: 11px; }
+                                    IconLabel { icon: Icons.download; text: root.sel-dl-speed; tint: #34d399; }
+                                    IconLabel { icon: Icons.upload; text: root.sel-ul-speed; tint: #34d399; }
+                                    if root.sel-peers != "": Text { text: root.sel-peers; color: #93c5fd; font-size: 11px; }
+                                    Text { text: "ETA: " + root.sel-eta; color: #94a3b8; font-size: 11px; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

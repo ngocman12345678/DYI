@@ -1,0 +1,238 @@
+import { IconLabel } from "icons.slint";
+import { Theme } from "theme.slint";
+
+export component SoundWave inherits HorizontalLayout {
+    in property <color> bar-color: #e2e8f0;
+    in property <length> max-h: 16px;
+    in property <length> bar-w: 3px;
+    in property <float> w0: 0.35;
+    in property <float> w1: 0.75;
+    in property <float> w2: 0.50;
+    in property <float> w3: 0.85;
+
+    spacing: 2.5px;
+    alignment: center;
+
+    Rectangle {
+        width: root.bar-w;
+        height: max(3px, root.max-h * clamp(root.w0, 0.16, 1.0));
+        y: (parent.height - self.height) * 0.5;
+        border-radius: root.bar-w * 0.5;
+        background: root.bar-color;
+    }
+    Rectangle {
+        width: root.bar-w;
+        height: max(3px, root.max-h * clamp(root.w1, 0.16, 1.0));
+        y: (parent.height - self.height) * 0.5;
+        border-radius: root.bar-w * 0.5;
+        background: root.bar-color;
+    }
+    Rectangle {
+        width: root.bar-w;
+        height: max(3px, root.max-h * clamp(root.w2, 0.16, 1.0));
+        y: (parent.height - self.height) * 0.5;
+        border-radius: root.bar-w * 0.5;
+        background: root.bar-color;
+    }
+    Rectangle {
+        width: root.bar-w;
+        height: max(3px, root.max-h * clamp(root.w3, 0.16, 1.0));
+        y: (parent.height - self.height) * 0.5;
+        border-radius: root.bar-w * 0.5;
+        background: root.bar-color;
+    }
+}
+
+export component CompactStat inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value-text;
+    in property <float> pct: 0.0;
+
+    spacing: 4px;
+    alignment: center;
+
+    Text {
+        text: root.label;
+        color: Theme.is-glass ? #cbd5e1 : #8590a6;
+        font-size: 11px;
+        font-weight: 650;
+        vertical-alignment: center;
+    }
+
+    Text {
+        text: root.value-text;
+        color: root.pct >= 90.0 ? #f87171 : (root.pct >= 75.0 ? #fbbf24 : Theme.text-primary);
+        font-size: 13px;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+}
+
+export component ActionArea inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <string> label;
+    out property <bool> has-hover: click-area.has-hover;
+    out property <bool> has-focus: keys.has-focus;
+    callback clicked;
+
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+
+    click-area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    keys := FocusScope {
+        enabled: root.enabled;
+        width: 0px;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+export component TabChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> show-dot: false;
+    in property <color> dot-color: #e2e8f0;
+    callback clicked;
+
+    height: 23px;
+    border-radius: 7px;
+    background: root.active ? Theme.selection-bg : (ta.has-hover ? Theme.tab-chip-hover : transparent);
+    border-width: root.active || ta.has-focus ? 1px : 0px;
+    border-color: ta.has-focus ? Theme.focus-ring : Theme.selection-border;
+
+    HorizontalLayout {
+        padding-left: 5.5px;
+        padding-right: 5.5px;
+        spacing: 3px;
+        alignment: center;
+
+        Rectangle {
+            opacity: root.show-dot ? 1.0 : 0.0;
+            width: 5.5px;
+            height: 5.5px;
+            y: (parent.height - self.height) * 0.5;
+            border-radius: 3px;
+            background: root.dot-color;
+        }
+
+        Text {
+            text: root.label;
+            color: root.active ? Theme.text-primary : Theme.text-muted;
+            font-size: 11px;
+            font-weight: root.active ? 700 : 600;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := ActionArea {
+        label: root.label;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component MiniChip inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> active: false;
+    in property <color> active-bg: #ffffff24;
+    callback clicked;
+
+    height: 26px;
+    border-radius: 8px;
+    background: root.active ? root.active-bg : (ta.has-hover ? Theme.chip-hover : Theme.chip-bg);
+    border-width: 1px;
+    border-color: root.active ? Theme.chip-active-border : Theme.chip-border;
+
+    IconLabel {
+        icon: root.icon;
+        text: root.label;
+        tint: root.active ? #ffffff : Theme.text-muted;
+        font-size: 11px;
+        font-weight: root.active ? 700 : 600;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component LoadingBar inherits Rectangle {
+    in property <bool> active: true;
+    in property <color> bar-color: #38bdf8;
+    in property <color> track-color: Theme.slider-track;
+    in property <length> bar-height: 3px;
+
+    height: root.bar-height;
+    border-radius: root.bar-height * 0.5;
+    background: root.track-color;
+    clip: true;
+
+    if root.active: Rectangle {
+        property <float> phase: mod(animation-tick(), 1200ms) / 1200ms;
+        width: max(28px, parent.width * 0.36);
+        height: 100%;
+        x: (parent.width + self.width) * phase - self.width;
+        border-radius: root.bar-height * 0.5;
+        background: @linear-gradient(90deg, transparent 0%, root.bar-color 50%, transparent 100%);
+    }
+}
+
+export component LoadingDots inherits Rectangle {
+    in property <bool> active: true;
+    in property <color> dot-color: #38bdf8;
+    in property <length> dot-size: 4px;
+
+    width: root.dot-size * 3 + 6px;
+    height: root.dot-size;
+    background: transparent;
+
+    if root.active: Rectangle {
+        property <float> p: mod(animation-tick(), 900ms) / 900ms;
+        property <float> a: 1.0 - abs(p * 2.0 - 1.0);
+        x: 0px;
+        y: 0px;
+        width: root.dot-size;
+        height: root.dot-size;
+        border-radius: root.dot-size * 0.5;
+        background: root.dot-color;
+        opacity: 0.25 + 0.75 * a;
+    }
+    if root.active: Rectangle {
+        property <float> p: mod(animation-tick(), 900ms) / 900ms;
+        property <float> p2: mod(p + 0.67, 1.0);
+        property <float> a: 1.0 - abs(p2 * 2.0 - 1.0);
+        x: root.dot-size + 3px;
+        y: 0px;
+        width: root.dot-size;
+        height: root.dot-size;
+        border-radius: root.dot-size * 0.5;
+        background: root.dot-color;
+        opacity: 0.25 + 0.75 * a;
+    }
+    if root.active: Rectangle {
+        property <float> p: mod(animation-tick(), 900ms) / 900ms;
+        property <float> p3: mod(p + 0.34, 1.0);
+        property <float> a: 1.0 - abs(p3 * 2.0 - 1.0);
+        x: (root.dot-size + 3px) * 2;
+        y: 0px;
+        width: root.dot-size;
+        height: root.dot-size;
+        border-radius: root.dot-size * 0.5;
+        background: root.dot-color;
+        opacity: 0.25 + 0.75 * a;
+    }
+}

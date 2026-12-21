@@ -1,0 +1,1205 @@
+import { Icons, IconLabel } from "shared/icons.slint";
+import { Theme } from "shared/theme.slint";
+import { ActionArea } from "shared/components.slint";
+
+export struct SettingsAppRow {
+    idx: int,
+    app-name: string,
+    exe-path: string,
+    icon: image,
+    has-icon: bool,
+    has-custom-icon: bool,
+    is-pinned: bool,
+}
+
+export struct SettingsRuleRow {
+    idx: int,
+    app-name: string,
+    process-name: string,
+    action-kind: int,
+    action-label: string,
+}
+
+component SettingPillButton inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> active: false;
+    in property <color> active-color: #3b82f6;
+    callback clicked;
+    in property <int> shape-index: -1;
+    height: root.shape-index >= 0 ? 40px : 30px;
+    border-radius: 9px;
+    background: root.active ? root.active-color : (ta.has-hover ? Theme.btn-hover : Theme.btn-bg);
+    border-width: 1px;
+    border-color: ta.has-focus ? Theme.focus-ring : (root.active ? Theme.btn-active-border : Theme.btn-border);
+    animate background { duration: 100ms; }
+    ta := ActionArea {
+        label: root.label;
+        clicked => { root.clicked(); }
+    }
+    if root.shape-index >= 0: Image {
+        x: (parent.width - self.width) / 2; y: 5px;
+        width: 30px; height: 12px;
+        colorize: root.active ? #ffffff : Theme.text-muted;
+        source: [Icons.shape-0, Icons.shape-1, Icons.shape-2, Icons.shape-3,
+                 Icons.shape-4, Icons.shape-5, Icons.shape-6, Icons.shape-7][root.shape-index];
+    }
+    IconLabel {
+        icon: root.icon;
+        y: root.shape-index >= 0 ? 16px : 0px;
+        height: parent.height - self.y;
+        text: root.label;
+        tint: root.active ? #ffffff : Theme.text-secondary;
+        font-size: 11.5px;
+        font-weight: root.active ? 650 : 500;
+    }
+}
+
+component SettingSlider inherits Rectangle {
+    in property <string> title;
+    in property <string> value-text;
+    in property <float> min-val: 0.0;
+    in property <float> max-val: 100.0;
+    in-out property <float> value: 50.0;
+    in property <float> step-size: 0.01;
+    callback changed(float);
+    forward-focus: keys;
+    accessible-role: slider;
+    accessible-label: root.title;
+    accessible-value: root.value-text;
+    accessible-value-minimum: root.min-val;
+    accessible-value-maximum: root.max-val;
+    accessible-value-step: root.step-size;
+    accessible-action-increment => { root.set-value(root.value + root.step-size); }
+    accessible-action-decrement => { root.set-value(root.value - root.step-size); }
+
+    function set-value(next: float) {
+        let bounded = clamp(next, root.min-val, root.max-val);
+        if (bounded != root.value) {
+            root.value = bounded;
+            root.changed(bounded);
+        }
+    }
+
+    keys := FocusScope {
+        width: 0px;
+        key-pressed(ev) => {
+            if (ev.text == Key.LeftArrow || ev.text == Key.DownArrow) { root.set-value(root.value - root.step-size); return accept; }
+            if (ev.text == Key.RightArrow || ev.text == Key.UpArrow) { root.set-value(root.value + root.step-size); return accept; }
+            reject
+        }
+    }
+    height: 38px;
+    background: transparent;
+    property <float> ratio: clamp((root.value - root.min-val) / max(0.001, root.max-val - root.min-val), 0.0, 1.0);
+    HorizontalLayout {
+        y: 0px;
+        height: 16px;
+        Text {
+            text: root.title;
+            color: Theme.text-muted;
+            font-size: 11px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Text {
+            text: root.value-text;
+            color: Theme.text-primary;
+            font-size: 11px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    track := Rectangle {
+        y: 22px;
+        width: parent.width;
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.slider-track;
+        border-width: 1px;
+        border-color: keys.has-focus ? Theme.focus-ring : Theme.card-border;
+        fill-bar := Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width * root.ratio;
+            height: parent.height;
+            border-radius: 4px;
+            background: #3b82f6;
+        }
+        thumb := Rectangle {
+            x: clamp(parent.width * root.ratio - 6px, 0px, parent.width - 12px);
+            y: -2px;
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
+            background: #f8fafc;
+            border-width: 1.5px;
+            border-color: #3b82f6;
+        }
+    }
+    slider-ta := TouchArea {
+        y: 14px;
+        height: 24px;
+        mouse-cursor: pointer;
+        function update-at-pointer() {
+            let fraction = clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0);
+            root.set-value(root.min-val + fraction * (root.max-val - root.min-val));
+        }
+        pointer-event(ev) => {
+            if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
+                keys.focus();
+                self.update-at-pointer();
+            }
+        }
+        moved => { if (self.pressed) { self.update-at-pointer(); } }
+    }
+}
+
+component SidebarTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked;
+    height: 38px;
+    border-radius: 10px;
+    background: root.active
+        ? Theme.selection-bg
+        : (tab-ta.has-hover ? Theme.tab-chip-hover : transparent);
+    border-width: 1px;
+    border-color: tab-ta.has-focus ? Theme.focus-ring : (root.active ? Theme.selection-border : transparent);
+    if root.active: Rectangle {
+        x: 3px;
+        width: 2px;
+        height: 16px;
+        border-radius: 1px;
+        background: Theme.focus-ring;
+    }
+    Text {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        text: root.label;
+        color: root.active ? Theme.text-primary : Theme.text-muted;
+        font-size: 12.5px;
+        font-weight: root.active ? 650 : 500;
+        vertical-alignment: center;
+    }
+    tab-ta := ActionArea {
+        label: root.label;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SettingsWindow inherits Window {
+    title: "GlassIsland Settings";
+    width: 640px;
+    height: 460px;
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+
+    // Active sidebar tab: 0 = Dynamic Island, 1 = Dock, 2 = Icons, 3 = App Rules, 4 = Appearance
+    in-out property <int> active-tab: 0;
+
+    // Appearance / Liquid Glass theme state
+    in-out property <int> active-theme: 0;      // 0 = Obsidian Dark, 1 = Liquid Glass
+    in-out property <int> glass-style: 0;       // 0 = Crystal, 1 = Smoked, 2 = Aurora
+    in-out property <float> glass-blur: 14.0;
+    in-out property <float> glass-refraction: 0.78;
+    in-out property <float> glass-frost: 0.42;
+    in-out property <float> glass-specular: 0.88;
+    in property <bool> live-glass-active: false;
+
+    // Dynamic Island state
+    in-out property <int> active-shape: 0;
+    in-out property <int> active-preset: 0;
+    in-out property <bool> is-pinned: false;
+    in property <bool> is-offset: false;
+    in-out property <float> stiffness: 320.0;
+    in-out property <float> damping: 27.0;
+    in-out property <float> mass: 0.85;
+    in-out property <float> time-scale: 1.0;
+    in property <string> fps-text: "120 FPS";
+    in property <string> ram-text: "8.0 MB";
+
+    // Dock state
+    in-out property <bool> dock-visible: true;
+    in-out property <bool> taskbar-hidden: false;
+    in-out property <int> dock-auto-hide: 1;
+    callback select-dock-auto-hide(int);
+    in-out property <int> dock-style: 0;
+
+    // Dock Icons state
+    in property <[SettingsAppRow]> apps: [];
+
+    // App Rules state
+    in-out property <int> fullscreen-mode: 1;
+    in-out property <float> dim-opacity: 0.75;
+    in property <[SettingsRuleRow]> app-rules: [];
+    in property <string> active-fg-text: "";
+
+    // Dynamic Island callbacks
+    callback select-shape(int);
+    callback select-preset(int);
+    callback preview-motion();
+    in property <float> preview-width: 92.0;
+    callback update-stiffness(float);
+    callback update-damping(float);
+    callback update-mass(float);
+    callback update-time-scale(float);
+    callback toggle-pin();
+    callback reset-position();
+
+    // Dock callbacks
+    callback toggle-dock();
+    callback toggle-taskbar();
+    callback select-dock-style(int);
+
+    // Icons callbacks
+    callback change-icon(int);
+    callback reset-icon(int);
+    callback add-app-to-dock();
+
+    // App Rules callbacks
+    callback select-fullscreen-mode(int);
+    callback update-dim-opacity(float);
+    callback add-app-rule();
+    callback cycle-app-rule(int);
+    callback remove-app-rule(int);
+
+    // Appearance / Theme callbacks
+    callback select-theme(int);
+    callback select-glass-style(int);
+    callback update-glass-blur(float);
+    callback update-glass-refraction(float);
+    callback update-glass-frost(float);
+    callback update-glass-specular(float);
+    callback reset-glass();
+
+    // Window / App callbacks
+    callback close-settings();
+    callback quit-app();
+
+    forward-focus: settings-keys;
+
+    settings-keys := FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape) {
+                root.close-settings();
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            x: 6px;
+            y: 6px;
+            width: parent.width - 12px;
+            height: parent.height - 12px;
+            border-radius: 18px;
+            background: Theme.popup-bg;
+            border-width: Theme.is-glass ? 0px : 1px;
+            border-color: Theme.popup-border;
+            clip: true;
+            HorizontalLayout {
+                width: 100%;
+                height: 100%;
+
+                // ─── LEFT SIDEBAR ───
+                Rectangle {
+                    width: 158px;
+                    background: Theme.sidebar-bg;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 6px;
+                        Text {
+                            text: "Settings";
+                            color: Theme.text-primary;
+                            font-size: 17px;
+                            font-weight: 700;
+                        }
+                        Rectangle { height: 4px; }
+                        SidebarTab {
+                            label: "Dynamic Island";
+                            active: root.active-tab == 0;
+                            clicked => { root.active-tab = 0; }
+                        }
+                        SidebarTab {
+                            label: "Dock";
+                            active: root.active-tab == 1;
+                            clicked => { root.active-tab = 1; }
+                        }
+                        SidebarTab {
+                            label: "Dock Icons";
+                            active: root.active-tab == 2;
+                            clicked => { root.active-tab = 2; }
+                        }
+                        SidebarTab {
+                            label: "App Rules";
+                            active: root.active-tab == 3;
+                            clicked => { root.active-tab = 3; }
+                        }
+                        SidebarTab {
+                            label: "Appearance";
+                            active: root.active-tab == 4;
+                            clicked => { root.active-tab = 4; }
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                        SettingPillButton {
+                            icon: root.active-theme == 1 ? Icons.spark : Icons.dot;
+                            label: root.active-theme == 1 ? "Liquid Glass" : "Obsidian Dark";
+                            active: root.active-theme == 1;
+                            active-color: #0ea5e9cc;
+                            height: 28px;
+                            clicked => { root.select-theme(root.active-theme == 1 ? 0 : 1); }
+                        }
+                        Rectangle { height: 2px; }
+                        Text {
+                            text: root.fps-text + " · " + root.ram-text;
+                            color: Theme.text-dim;
+                            font-size: 10px;
+                            font-weight: 600;
+                        }
+                        Rectangle { height: 2px; }
+                        SettingPillButton {
+                            label: "Quit App";
+                            active: false;
+                            clicked => { root.quit-app(); }
+                        }
+                    }
+                }
+                Rectangle { width: 1px; background: Theme.divider; }
+
+                // ─── RIGHT CONTENT PANEL ───
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    padding: 16px;
+                    spacing: 12px;
+
+                    // Header bar
+                    HorizontalLayout {
+                        height: 40px;
+                        spacing: 10px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 1px;
+                            Text {
+                                text: root.active-tab == 0
+                                    ? "Dynamic Island"
+                                    : (root.active-tab == 1
+                                        ? "Glass Dock"
+                                        : (root.active-tab == 2
+                                            ? "Dock Icons"
+                                            : (root.active-tab == 3 ? "App Rules" : "Appearance")));
+                                color: Theme.text-primary;
+                                font-size: 19px;
+                                font-weight: 700;
+                            }
+                            Text {
+                                text: root.active-tab == 0
+                                    ? "Island shape and motion"
+                                    : (root.active-tab == 1
+                                        ? "Auto-hide, style and Windows taskbar"
+                                        : (root.active-tab == 2
+                                            ? "Add apps and change their icons"
+                                            : (root.active-tab == 3
+                                                ? "DYI visibility and per-app overrides"
+                                                : "Themes and Liquid Glass controls")));
+                                color: Theme.text-muted;
+                                font-size: 11.5px;
+                                overflow: elide;
+                            }
+                        }
+
+                        if root.active-tab == 2: Rectangle {
+                            width: 104px;
+                            height: 30px;
+                            y: 2px;
+                            border-radius: 9px;
+                            background: add-ta.has-hover ? #2563eb : #3b82f6;
+                            IconLabel { icon: Icons.add; text: "Add App"; tint: #ffffff; font-size: 12px; font-weight: 650; }
+                            add-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.add-app-to-dock(); }
+                            }
+                        }
+
+                        if root.active-tab == 3: Rectangle {
+                            width: 108px;
+                            height: 30px;
+                            y: 2px;
+                            border-radius: 9px;
+                            background: add-rule-ta.has-hover ? #2563eb : #3b82f6;
+                            IconLabel { icon: Icons.add; text: "Add Rule"; tint: #ffffff; font-size: 12px; font-weight: 650; }
+                            add-rule-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.add-app-rule(); }
+                            }
+                        }
+
+                        if root.active-tab == 4 && root.active-theme == 1: Rectangle {
+                            width: 96px;
+                            height: 30px;
+                            y: 2px;
+                            border-radius: 9px;
+                            background: rst-glass-ta.has-hover ? Theme.btn-hover : Theme.btn-bg;
+                            border-width: 1px;
+                            border-color: Theme.btn-border;
+                            Text {
+                                text: "Reset Glass";
+                                color: Theme.text-secondary;
+                                font-size: 11.5px;
+                                font-weight: 650;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            rst-glass-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.reset-glass(); }
+                            }
+                        }
+
+                        // Close button
+                        Rectangle {
+                            width: 30px;
+                            height: 30px;
+                            y: 2px;
+                            border-radius: 9px;
+                            background: close-ta.has-hover ? Theme.btn-hover : Theme.btn-bg;
+                            border-width: 1px;
+                            border-color: close-ta.has-focus ? Theme.focus-ring : Theme.btn-border;
+                            Image { source: Icons.close; colorize: Theme.text-primary; width: 15px; height: 15px; image-fit: contain; }
+                            close-ta := ActionArea {
+                                label: "Close settings";
+                                clicked => { root.close-settings(); }
+                            }
+                        }
+                    }
+                    Rectangle { height: 1px; background: Theme.divider; }
+
+                    // ─── TAB 0: DYNAMIC ISLAND ───
+
+                    if root.active-tab == 0: VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 7px;
+
+                        // Section 1: 8 Shapes
+                        VerticalLayout {
+                            spacing: 6px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Text {
+                                    text: "ISLAND SHAPE";
+                                    color: Theme.text-dim;
+                                    font-size: 10px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                SettingPillButton {
+                                    icon: Icons.reset; label: "Reset Pos";
+                                    active: root.is-offset;
+                                    active-color: #3b82f6;
+                                    width: 88px;
+                                    height: 24px;
+                                    clicked => { root.reset-position(); }
+                                }
+                                SettingPillButton {
+                                    label: root.is-pinned ? "Pinned Open" : "Pin Open";
+                                    active: root.is-pinned;
+                                    active-color: #0ea5e9;
+                                    width: 96px;
+                                    height: 24px;
+                                    clicked => { root.toggle-pin(); }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                SettingPillButton { label: "Pill"; shape-index: 0; active: root.active-shape == 0; horizontal-stretch: 1; clicked => { root.select-shape(0); } }
+                                SettingPillButton { label: "Notch"; shape-index: 1; active: root.active-shape == 1; horizontal-stretch: 1; clicked => { root.select-shape(1); } }
+                                SettingPillButton { label: "Split"; shape-index: 2; active: root.active-shape == 2; horizontal-stretch: 1; clicked => { root.select-shape(2); } }
+                                SettingPillButton { label: "Winged"; shape-index: 3; active: root.active-shape == 3; horizontal-stretch: 1; clicked => { root.select-shape(3); } }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                SettingPillButton { label: "Cut 45°"; shape-index: 4; active: root.active-shape == 4; horizontal-stretch: 1; clicked => { root.select-shape(4); } }
+                                SettingPillButton { label: "Trapezoid"; shape-index: 5; active: root.active-shape == 5; horizontal-stretch: 1; clicked => { root.select-shape(5); } }
+                                SettingPillButton { label: "Stealth"; shape-index: 6; active: root.active-shape == 6; horizontal-stretch: 1; clicked => { root.select-shape(6); } }
+                                SettingPillButton { label: "Orb"; shape-index: 7; active: root.active-shape == 7; horizontal-stretch: 1; clicked => { root.select-shape(7); } }
+                            }
+                        }
+                        Rectangle { height: 1px; background: #ffffff10; }
+
+                        // Section 2: Spring Presets
+                        VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "SPRING MOTION PRESET";
+                                color: Theme.text-dim;
+                                font-size: 10px;
+                                font-weight: 700;
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                SettingPillButton { label: "Apple Snappy"; active: root.active-preset == 0; horizontal-stretch: 1; clicked => { root.select-preset(0); root.preview-motion(); } }
+                                SettingPillButton { label: "Liquid Bouncy"; active: root.active-preset == 1; horizontal-stretch: 1; clicked => { root.select-preset(1); root.preview-motion(); } }
+                                SettingPillButton { label: "Glass Smooth"; active: root.active-preset == 2; horizontal-stretch: 1; clicked => { root.select-preset(2); root.preview-motion(); } }
+                                SettingPillButton { label: "Heavy Slow"; active: root.active-preset == 3; horizontal-stretch: 1; clicked => { root.select-preset(3); root.preview-motion(); } }
+                            }
+                        }
+
+                        // Section 3: Fine-tuning sliders
+                        VerticalLayout {
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 16px;
+                                SettingSlider {
+                                    horizontal-stretch: 1;
+                                    title: "Stiffness";
+                                    step-size: 1.0;
+                                    value-text: round(root.stiffness);
+                                    min-val: 80.0;
+                                    max-val: 600.0;
+                                    value <=> root.stiffness;
+                                    changed(v) => { root.update-stiffness(v); }
+                                }
+                                SettingSlider {
+                                    horizontal-stretch: 1;
+                                    title: "Damping";
+                                    step-size: 0.1;
+                                    value-text: round(root.damping * 10.0) / 10.0;
+                                    min-val: 8.0;
+                                    max-val: 55.0;
+                                    value <=> root.damping;
+                                    changed(v) => { root.update-damping(v); }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 16px;
+                                SettingSlider {
+                                    horizontal-stretch: 1;
+                                    title: "Mass";
+                                    value-text: round(root.mass * 100.0) / 100.0;
+                                    min-val: 0.4;
+                                    max-val: 2.5;
+                                    value <=> root.mass;
+                                    changed(v) => { root.update-mass(v); }
+                                }
+                                SettingSlider {
+                                    horizontal-stretch: 1;
+                                    title: "Time Scale";
+                                    value-text: (round(root.time-scale * 100.0) / 100.0) + "x";
+                                    min-val: 0.2;
+                                    max-val: 1.5;
+                                    value <=> root.time-scale;
+                                    changed(v) => { root.update-time-scale(v); }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            height: 32px; spacing: 10px;
+                            Rectangle {
+                                horizontal-stretch: 1; border-radius: 8px;
+                                background: Theme.card-bg-deep; clip: true;
+                                Rectangle {
+                                    width: clamp(root.preview-width * 1px, 12px, parent.width);
+                                    height: 10px; border-radius: 5px; background: Theme.focus-ring;
+                                }
+                            }
+                            SettingPillButton { width: 108px; label: "Preview motion"; clicked => { root.preview-motion(); } }
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                        Text {
+                            text: "Hover to expand · Click the island to pin · Esc closes settings";
+                            color: Theme.text-dim;
+                            font-size: 10px;
+                        }
+                    }
+
+                    // ─── TAB 1: DOCK SETTINGS ───
+
+                    if root.active-tab == 1: VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 10px;
+                        VerticalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "VISIBILITY & TASKBAR";
+                                color: Theme.text-dim;
+                                font-size: 10px;
+                                font-weight: 700;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                SettingPillButton {
+                                    label: root.dock-visible ? "Glass Dock: ON" : "Glass Dock: OFF";
+                                    active: root.dock-visible;
+                                    active-color: #10b981;
+                                    horizontal-stretch: 1;
+                                    height: 34px;
+                                    clicked => { root.toggle-dock(); }
+                                }
+                                SettingPillButton {
+                                    label: root.taskbar-hidden ? "Show Windows taskbar" : "Hide Windows taskbar";
+                                    active: root.taskbar-hidden;
+                                    active-color: #f59e0b;
+                                    horizontal-stretch: 1;
+                                    height: 34px;
+                                    clicked => { root.toggle-taskbar(); }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: #ffffff10; }
+                        VerticalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "AUTO-HIDE DOCK";
+                                color: Theme.text-dim;
+                                font-size: 10px;
+                                font-weight: 700;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                SettingPillButton { label: "Off"; active: root.dock-auto-hide == 0; horizontal-stretch: 1; height: 34px; clicked => { root.select-dock-auto-hide(0); } }
+                                SettingPillButton { label: "Maximized"; active: root.dock-auto-hide == 1; horizontal-stretch: 1; height: 34px; clicked => { root.select-dock-auto-hide(1); } }
+                                SettingPillButton { label: "Always"; active: root.dock-auto-hide == 2; horizontal-stretch: 1; height: 34px; clicked => { root.select-dock-auto-hide(2); } }
+                            }
+                            Text {
+                                text: !root.dock-visible ? "Turn on Glass Dock to use auto-hide."
+                                    : root.dock-auto-hide == 0 ? "Dock stays visible, even in full screen."
+                                    : root.dock-auto-hide == 1 ? "Maximized/full screen · Move to bottom edge (Games: press Win)."
+                                    : "Always hidden · Move to bottom edge (Games: press Win).";
+                                color: Theme.text-dim;
+                                font-size: 10.5px;
+                            }
+                        }
+                        Rectangle { height: 1px; background: #ffffff10; }
+                        VerticalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "DOCK STYLE";
+                                color: Theme.text-dim;
+                                font-size: 10px;
+                                font-weight: 700;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                SettingPillButton { label: "Floating"; active: root.dock-style == 0; horizontal-stretch: 1; height: 34px; clicked => { root.select-dock-style(0); } }
+                                SettingPillButton { label: "Edge Flush"; active: root.dock-style == 1; horizontal-stretch: 1; height: 34px; clicked => { root.select-dock-style(1); } }
+                                SettingPillButton { label: "Cut 45°"; active: root.dock-style == 2; horizontal-stretch: 1; height: 34px; clicked => { root.select-dock-style(2); } }
+                            }
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                        Text {
+                            text: "GlassIsland hides the taskbar at startup and restores it on exit.";
+                            color: Theme.text-dim;
+                            font-size: 10.5px;
+                        }
+                    }
+
+                    // ─── TAB 2: DOCK ICONS MANAGER ───
+
+                    if root.active-tab == 2 && root.apps.length == 0: VerticalLayout {
+                        vertical-stretch: 1;
+                        alignment: center;
+                        spacing: 6px;
+                        Text {
+                            text: "No dock apps yet";
+                            color: Theme.text-primary;
+                            font-size: 15px;
+                            font-weight: 650;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: "Use Add App to pin your first app.";
+                            color: Theme.text-muted;
+                            font-size: 12px;
+                            horizontal-alignment: center;
+                        }
+                    }
+
+                    if root.active-tab == 2 && root.apps.length > 0: Flickable {
+                        vertical-stretch: 1;
+                        content-height: max(self.height, root.apps.length * 54px);
+                        VerticalLayout {
+                            width: parent.width;
+                            spacing: 6px;
+                            for app in root.apps: Rectangle {
+                                height: 48px;
+                                border-radius: 11px;
+                                background: Theme.card-bg-alt;
+                                border-width: 1px;
+                                border-color: app.has-custom-icon ? #3b82f666 : Theme.card-border-subtle;
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 10px;
+                                    Rectangle {
+                                        width: 32px;
+                                        height: 32px;
+                                        y: (parent.height - self.height) * 0.5;
+                                        border-radius: 8px;
+                                        background: #0b0d12;
+                                        if !app.has-icon: Image {
+                                            width: 22px; height: 22px;
+                                            source: Icons.app;
+                                            colorize: Theme.text-secondary;
+                                        }
+                                        if app.has-icon: Image {
+                                            x: 3px;
+                                            y: 3px;
+                                            width: 26px;
+                                            height: 26px;
+                                            source: app.icon;
+                                            image-fit: contain;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 1px;
+                                        Text {
+                                            text: app.app-name;
+                                            color: #f8fafc;
+                                            font-size: 13px;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: app.has-custom-icon ? "Custom Icon" : (app.is-pinned ? "System Icon · Pinned" : "System Icon");
+                                            color: app.has-custom-icon ? #60a5fa : #64748b;
+                                            font-size: 10.5px;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    if app.has-custom-icon: Rectangle {
+                                        width: 54px;
+                                        height: 28px;
+                                        y: (parent.height - self.height) * 0.5;
+                                        border-radius: 8px;
+                                        background: rst-ta.has-hover ? #ef444438 : #1e222e;
+                                        border-width: 1px;
+                                        border-color: #ffffff1a;
+                                        Text {
+                                            text: "Reset";
+                                            color: #fca5a5;
+                                            font-size: 11px;
+                                            font-weight: 600;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        rst-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.reset-icon(app.idx); }
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: 88px;
+                                        height: 28px;
+                                        y: (parent.height - self.height) * 0.5;
+                                        border-radius: 8px;
+                                        background: chg-ta.has-hover ? #282d3b : #1e222e;
+                                        border-width: 1px;
+                                        border-color: #ffffff20;
+                                        Text {
+                                            text: "Change Icon";
+                                            color: #e2e8f0;
+                                            font-size: 11px;
+                                            font-weight: 600;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        chg-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.change-icon(app.idx); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ─── TAB 3: APP RULES & FULLSCREEN ───
+
+                    if root.active-tab == 3: VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 12px;
+                        // Fullscreen auto-behavior
+                        VerticalLayout {
+                            spacing: 6px;
+                            HorizontalLayout {
+                                Text {
+                                    text: "DYI IN FULL SCREEN";
+                                    color: Theme.text-dim;
+                                    font-size: 10px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                if root.active-fg-text != "": Text {
+                                    text: root.active-fg-text;
+                                    color: #94a3b8;
+                                    font-size: 10px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                SettingPillButton { label: "Off"; active: root.fullscreen-mode == 0; horizontal-stretch: 1; clicked => { root.select-fullscreen-mode(0); } }
+                                SettingPillButton { label: "Dim DYI"; active: root.fullscreen-mode == 1; horizontal-stretch: 1; clicked => { root.select-fullscreen-mode(1); } }
+                                SettingPillButton { label: "Stealth DYI"; active: root.fullscreen-mode == 2; horizontal-stretch: 1; clicked => { root.select-fullscreen-mode(2); } }
+                                SettingPillButton { label: "Hide DYI"; active: root.fullscreen-mode == 3; horizontal-stretch: 1; clicked => { root.select-fullscreen-mode(3); } }
+                            }
+                            SettingSlider {
+                                title: "Dim Mode Opacity (Click-through & Hover Locked)";
+                                value-text: round(root.dim-opacity * 100.0) + "%";
+                                min-val: 0.20;
+                                max-val: 0.95;
+                                value <=> root.dim-opacity;
+                                changed(v) => { root.update-dim-opacity(v); }
+                            }
+                        }
+                        Rectangle { height: 1px; background: #ffffff10; }
+                        // Per-app rules list
+                        Text {
+                            text: "DYI APP RULES (CLICK ACTION TO CYCLE)";
+                            color: Theme.text-dim;
+                            font-size: 10px;
+                            font-weight: 700;
+                        }
+                        if root.app-rules.length == 0: Rectangle {
+                            vertical-stretch: 1;
+                            border-radius: 12px;
+                            background: Theme.card-bg;
+                            border-width: 1px;
+                            border-color: Theme.card-border;
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 4px;
+                                Text {
+                                    text: "No per-app rules yet";
+                                    color: #cbd5e1;
+                                    font-size: 13px;
+                                    font-weight: 650;
+                                    horizontal-alignment: center;
+                                }
+                                Text {
+                                    text: "Click \"+ Add Rule\" to pick any .exe (e.g. Valorant, Chrome, Photoshop)";
+                                    color: Theme.text-dim;
+                                    font-size: 11px;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                        }
+                        if root.app-rules.length > 0: Flickable {
+                            vertical-stretch: 1;
+                            content-height: max(self.height, root.app-rules.length * 52px);
+                            VerticalLayout {
+                                width: parent.width;
+                                spacing: 6px;
+                                for rule in root.app-rules: Rectangle {
+                                    height: 46px;
+                                    border-radius: 11px;
+                                    background: Theme.card-bg-alt;
+                                    border-width: 1px;
+                                    border-color: Theme.card-border-subtle;
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 10px;
+                                        spacing: 10px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 1px;
+                                            Text {
+                                                text: rule.app-name;
+                                                color: #f8fafc;
+                                                font-size: 13px;
+                                                font-weight: 600;
+                                                overflow: elide;
+                                            }
+                                            Text {
+                                                text: rule.process-name;
+                                                color: Theme.text-dim;
+                                                font-size: 10.5px;
+                                                overflow: elide;
+                                            }
+                                        }
+                                        // Action cycle pill
+                                        Rectangle {
+                                            width: 100px;
+                                            height: 28px;
+                                            y: (parent.height - self.height) * 0.5;
+                                            border-radius: 8px;
+                                            background: rule.action-kind == 0
+                                                ? #60a5fa28
+                                                : (rule.action-kind == 1
+                                                    ? #f59e0b2c
+                                                    : (rule.action-kind == 2 ? #10b9812c : #ef44442c));
+                                            border-width: 1px;
+                                            border-color: rule.action-kind == 0
+                                                ? #60a5fa66
+                                                : (rule.action-kind == 1
+                                                    ? #f59e0b66
+                                                    : (rule.action-kind == 2 ? #10b98166 : (rule.action-kind == 4 ? #a855f766 : #ef444466)));
+                                            Text {
+                                                text: rule.action-label;
+                                                color: rule.action-kind == 0
+                                                    ? #93c5fd
+                                                    : (rule.action-kind == 1
+                                                        ? #fcd34d
+                                                        : (rule.action-kind == 2 ? #6ee7b7 : (rule.action-kind == 4 ? #d8b4fe : #fca5a5)));
+                                                font-size: 11px;
+                                                font-weight: 650;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                            cyc-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.cycle-app-rule(rule.idx); }
+                                            }
+                                        }
+                                        // Remove button
+                                        Rectangle {
+                                            width: 28px;
+                                            height: 28px;
+                                            y: (parent.height - self.height) * 0.5;
+                                            border-radius: 8px;
+                                            background: del-ta.has-hover ? #ef444444 : Theme.btn-bg;
+                                            border-width: 1px;
+                                            border-color: Theme.btn-border;
+                                            Image { source: Icons.close; colorize: del-ta.has-hover ? #fecaca : Theme.text-secondary; width: 14px; height: 14px; image-fit: contain; }
+                                            del-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.remove-app-rule(rule.idx); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ─── TAB 4: APPEARANCE & LIQUID GLASS THEME ───
+
+                    if root.active-tab == 4: VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 12px;
+
+                        // Section 1: Theme Cards
+                        VerticalLayout {
+                            spacing: 7px;
+                            Text {
+                                text: "SURFACE THEME";
+                                color: Theme.text-dim;
+                                font-size: 10px;
+                                font-weight: 700;
+                            }
+                            HorizontalLayout {
+                                spacing: 10px;
+
+                                // Card 0: Obsidian Dark
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 96px;
+                                    border-radius: 13px;
+                                    background: root.active-theme == 0
+                                        ? (Theme.is-glass ? #3b82f628 : #151b2b)
+                                        : (t0-ta.has-hover ? Theme.btn-hover : Theme.card-bg);
+                                    border-width: root.active-theme == 0 ? 1.5px : 1px;
+                                    border-color: root.active-theme == 0 ? #60a5fa : Theme.card-border;
+                                    clip: true;
+                                    VerticalLayout {
+                                        padding: 10px;
+                                        spacing: 6px;
+
+                                        // Mini preview bar
+                                        Rectangle {
+                                            height: 30px;
+                                            border-radius: 15px;
+                                            background: #090a0d;
+                                            border-width: 1px;
+                                            border-color: #ffffff28;
+                                            HorizontalLayout {
+                                                padding-left: 12px;
+                                                padding-right: 12px;
+                                                alignment: space-between;
+                                                Rectangle { width: 22px; height: 6px; y: 12px; border-radius: 3px; background: #ffffffcc; }
+                                                Rectangle { width: 34px; height: 6px; y: 12px; border-radius: 3px; background: #64748b88; }
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            spacing: 1px;
+                                            Text {
+                                                text: "Obsidian Dark";
+                                                color: Theme.text-primary;
+                                                font-size: 12.5px;
+                                                font-weight: 700;
+                                            }
+                                            Text {
+                                                text: "Pure OLED black · Minimal power";
+                                                color: Theme.text-muted;
+                                                font-size: 10px;
+                                                overflow: elide;
+                                            }
+                                        }
+                                    }
+                                    t0-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.select-theme(0); }
+                                    }
+                                }
+
+                                // Card 1: Liquid Glass
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 96px;
+                                    border-radius: 13px;
+                                    background: root.active-theme == 1
+                                        ? #38bdf82e
+                                        : (t1-ta.has-hover ? Theme.btn-hover : Theme.card-bg);
+                                    border-width: root.active-theme == 1 ? 1.5px : 1px;
+                                    border-color: root.active-theme == 1 ? #7dd3fc : Theme.card-border;
+                                    clip: true;
+                                    VerticalLayout {
+                                        padding: 10px;
+                                        spacing: 6px;
+
+                                        // Mini Liquid Glass crystal preview bar
+                                        Rectangle {
+                                            height: 30px;
+                                            border-radius: 15px;
+                                            background: @linear-gradient(155deg, #e0f2fe78 0%, #38bdf838 45%, #818cf838 78%, #ffffff66 100%);
+                                            border-width: 1.5px;
+                                            border-color: #ffffffaa;
+                                            HorizontalLayout {
+                                                padding-left: 12px;
+                                                padding-right: 12px;
+                                                alignment: space-between;
+                                                Rectangle { width: 24px; height: 6px; y: 12px; border-radius: 3px; background: #ffffff; }
+                                                Rectangle { width: 34px; height: 6px; y: 12px; border-radius: 3px; background: #e0f2fecc; }
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            spacing: 1px;
+                                            IconLabel { icon: Icons.spark; text: "Liquid Glass"; tint: Theme.text-primary; font-size: 12.5px; font-weight: 700; height: 17px; }
+                                            Text {
+                                                text: "Live refraction · 3D crystal bevel";
+                                                color: Theme.text-muted;
+                                                font-size: 10px;
+                                                overflow: elide;
+                                            }
+                                        }
+                                    }
+                                    t1-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.select-theme(1); }
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.divider-soft; }
+
+                        // Section 2: Liquid Glass Material Preset
+                        VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "LIQUID GLASS MATERIAL";
+                                color: Theme.text-dim;
+                                font-size: 10px;
+                                font-weight: 700;
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                SettingPillButton {
+                                    label: "Crystal";
+                                    active: root.active-theme == 1 && root.glass-style == 0;
+                                    active-color: #0ea5e9cc;
+                                    horizontal-stretch: 1;
+                                    clicked => { root.select-glass-style(0); }
+                                }
+                                SettingPillButton {
+                                    label: "Smoked";
+                                    active: root.active-theme == 1 && root.glass-style == 1;
+                                    active-color: #6366f1cc;
+                                    horizontal-stretch: 1;
+                                    clicked => { root.select-glass-style(1); }
+                                }
+                                SettingPillButton {
+                                    label: "Aurora";
+                                    active: root.active-theme == 1 && root.glass-style == 2;
+                                    active-color: #06b6d4cc;
+                                    horizontal-stretch: 1;
+                                    clicked => { root.select-glass-style(2); }
+                                }
+                            }
+                        }
+
+                        // Section 3: Live Optical Sliders
+                        VerticalLayout {
+                            spacing: 8px;
+                            opacity: root.active-theme == 1 ? 1.0 : 0.48;
+                            HorizontalLayout {
+                                spacing: 16px;
+                                SettingSlider {
+                                    horizontal-stretch: 1;
+                                    title: "Blur Radius";
+                                    step-size: 1.0;
+                                    value-text: round(root.glass-blur) + " px";
+                                    min-val: 4.0;
+                                    max-val: 24.0;
+                                    value <=> root.glass-blur;
+                                    changed(v) => { root.update-glass-blur(v); }
+                                }
+                                SettingSlider {
+                                    horizontal-stretch: 1;
+                                    title: "Refraction";
+                                    value-text: round(root.glass-refraction * 100.0) + "%";
+                                    min-val: 0.0;
+                                    max-val: 1.0;
+                                    value <=> root.glass-refraction;
+                                    changed(v) => { root.update-glass-refraction(v); }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 16px;
+                                SettingSlider {
+                                    horizontal-stretch: 1;
+                                    title: "Glass Frost";
+                                    value-text: round(root.glass-frost * 100.0) + "%";
+                                    min-val: 0.0;
+                                    max-val: 1.0;
+                                    value <=> root.glass-frost;
+                                    changed(v) => { root.update-glass-frost(v); }
+                                }
+                                SettingSlider {
+                                    horizontal-stretch: 1;
+                                    title: "Rim Specular";
+                                    value-text: round(root.glass-specular * 100.0) + "%";
+                                    min-val: 0.0;
+                                    max-val: 1.0;
+                                    value <=> root.glass-specular;
+                                    changed(v) => { root.update-glass-specular(v); }
+                                }
+                            }
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                        Text {
+                            text: root.active-theme == 1
+                                ? (root.live-glass-active
+                                    ? "Live desktop refraction active across Dynamic Island, Dock, Spotlight & popups"
+                                    : "Liquid Glass active · Applies across Dynamic Island, Dock, Spotlight & popups")
+                                : "Select Liquid Glass for real-time optical refraction, frosted blur & 3D crystal rims";
+                            color: root.active-theme == 1 ? #7dd3fc : Theme.text-dim;
+                            font-size: 10.5px;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

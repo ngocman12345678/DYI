@@ -1,0 +1,78 @@
+export global Theme {
+    // 0 = Obsidian Dark, 1 = Liquid Glass
+    in-out property <int> mode: 0;
+    // 0 = Crystal, 1 = Smoked, 2 = Aurora
+    in-out property <int> glass-style: 0;
+
+    out property <bool> is-glass: root.mode == 1;
+
+    // ─── Outer window shells (transparent in Liquid Glass so the optical compositor renders directly) ───
+    out property <color> island-bg: root.is-glass ? transparent : #090a0d;
+    out property <color> island-border: root.is-glass ? transparent : #ffffff24;
+    out property <color> island-border-cut: root.is-glass ? transparent : #ffffff26;
+    out property <color> island-border-sat: root.is-glass ? transparent : #ffffff22;
+    out property <color> island-border-pinned: root.is-glass ? #7dd3fccc : #38bdf8a8;
+
+    out property <color> dock-bg: root.is-glass ? transparent : #0a0b0fe8;
+    out property <color> dock-border: root.is-glass ? transparent : #ffffff22;
+    out property <color> dock-border-cut: root.is-glass ? transparent : #ffffff26;
+    out property <color> dock-tooltip-bg: root.is-glass
+        ? (root.glass-style == 1 ? #0f1626dc : #162238cf)
+        : #0d0f15f0;
+    out property <color> dock-tooltip-border: root.is-glass ? #ffffff66 : #ffffff24;
+
+    out property <color> popup-bg: root.is-glass ? transparent : #0e1017f6;
+    out property <color> menu-bg: root.is-glass ? transparent : #0f1118f4;
+    out property <color> spotlight-bg: root.is-glass ? transparent : #0d1017f5;
+    out property <color> popup-border: root.is-glass ? transparent : #ffffff26;
+    out property <color> spotlight-border: root.is-glass ? transparent : #ffffff28;
+
+    // ─── Sub-panels, Sidebars & Frosted Inner Cards ───
+    out property <color> sidebar-bg: root.is-glass
+        ? (root.glass-style == 1 ? #05081154 : #070c1840)
+        : #090b10;
+    out property <color> card-bg: root.is-glass
+        ? (root.glass-style == 1 ? #0a10205c : (root.glass-style == 2 ? #0c1b3048 : #0d142444))
+        : #12151e;
+    out property <color> card-bg-alt: root.is-glass
+        ? (root.glass-style == 1 ? #0e152864 : #ffffff18)
+        : #141720;
+    out property <color> card-bg-deep: root.is-glass
+        ? (root.glass-style == 1 ? #06091250 : #080d1a3a)
+        : #0a0c12;
+    out property <color> card-border: root.is-glass ? #ffffff30 : #ffffff14;
+    out property <color> card-border-subtle: root.is-glass ? #ffffff28 : #ffffff12;
+
+    // ─── Controls, Chips, Tabs & Tracks ───
+    out property <color> tab-bar-bg: root.is-glass ? #090f1d44 : #131620;
+    out property <color> tab-chip-active: root.is-glass ? #ffffff36 : #ffffff1c;
+    out property <color> tab-chip-hover: root.is-glass ? #ffffff1e : #ffffff0e;
+
+    out property <color> chip-bg: root.is-glass ? #ffffff18 : #151822;
+    out property <color> chip-hover: root.is-glass ? #ffffff2e : #ffffff12;
+    out property <color> chip-border: root.is-glass ? #ffffff36 : #ffffff14;
+    out property <color> chip-active-border: root.is-glass ? #ffffff75 : #ffffff48;
+
+    out property <color> btn-bg: root.is-glass ? #ffffff1a : #181b24;
+    out property <color> btn-hover: root.is-glass ? #ffffff32 : #252936;
+    out property <color> btn-border: root.is-glass ? #ffffff3a : #ffffff18;
+    out property <color> btn-active-border: root.is-glass ? #ffffff8c : #ffffff55;
+
+    out property <color> icon-box-bg: root.is-glass ? #0b112055 : #171a24;
+    out property <color> slider-track: root.is-glass ? #ffffff26 : #232632;
+    out property <color> selection-bg: root.is-glass ? #38bdf834 : #172a42;
+    out property <color> selection-border: root.is-glass ? #7dd3fc88 : #60a5fa80;
+    out property <color> focus-ring: #93c5fd;
+    out property <color> divider: root.is-glass ? #ffffff2e : #ffffff16;
+    out property <color> divider-soft: root.is-glass ? #ffffff22 : #ffffff10;
+    out property <color> dock-divider: root.is-glass ? #ffffff48 : #ffffff22;
+    out property <color> dock-icon-focus: root.is-glass ? #ffffff30 : #ffffff18;
+    out property <color> dock-icon-hover: root.is-glass ? #ffffff22 : #ffffff12;
+
+    // ─── Text Hierarchy (lifted in Liquid Glass for effortless crystal contrast) ───
+    out property <color> text-primary: root.is-glass ? #ffffff : #f8fafc;
+    out property <color> text-secondary: root.is-glass ? #e6edf7 : #cbd5e1;
+    out property <color> text-muted: root.is-glass ? #cbd5e1 : #94a3b8;
+    out property <color> text-dim: root.is-glass ? #c1cde0 : #8b9bb2;
+    out property <color> text-subtle: root.is-glass ? #94a3b8 : #475569;
+}

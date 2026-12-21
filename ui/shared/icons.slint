@@ -1,0 +1,91 @@
+export global Icons {
+    out property <image> network-offline: @image-url("../icons/network-offline.svg");
+    out property <image> network-limited: @image-url("../icons/network-limited.svg");
+    out property <image> ethernet: @image-url("../icons/ethernet.svg");
+    out property <image> network-online: @image-url("../icons/network-online.svg");
+    out property <image> network-unknown: @image-url("../icons/network-unknown.svg");
+    out property <image> volume-zero: @image-url("../icons/volume-zero.svg");
+    out property <image> volume-low: @image-url("../icons/volume-low.svg");
+    out property <image> volume-high: @image-url("../icons/volume-high.svg");
+    out property <image> volume-muted: @image-url("../icons/volume-muted.svg");
+    out property <image> volume-none: @image-url("../icons/volume-none.svg");
+    out property <image> wifi-bars-0: @image-url("../icons/wifi-bars-0.svg");
+    out property <image> wifi-bars-1: @image-url("../icons/wifi-bars-1.svg");
+    out property <image> wifi-bars-2: @image-url("../icons/wifi-bars-2.svg");
+    out property <image> wifi-bars-3: @image-url("../icons/wifi-bars-3.svg");
+    out property <image> wifi-bars-4: @image-url("../icons/wifi-bars-4.svg");
+    out property <image> wifi-bars-5: @image-url("../icons/wifi-bars-5.svg");
+    out property <image> wifi: @image-url("../icons/wifi.svg");
+    out property <image> volume: @image-url("../icons/volume.svg");
+    out property <image> window: @image-url("../icons/window.svg");
+    out property <image> top: @image-url("../icons/top.svg");
+    out property <image> add: @image-url("../icons/add.svg");
+    out property <image> pin: @image-url("../icons/pin.svg");
+    out property <image> folder: @image-url("../icons/folder.svg");
+    out property <image> close: @image-url("../icons/close.svg");
+    out property <image> settings: @image-url("../icons/settings.svg");
+    out property <image> activity: @image-url("../icons/activity.svg");
+    out property <image> end: @image-url("../icons/end.svg");
+    out property <image> power: @image-url("../icons/power.svg");
+    out property <image> reset: @image-url("../icons/reset.svg");
+    out property <image> up: @image-url("../icons/up.svg");
+    out property <image> search: @image-url("../icons/search.svg");
+    out property <image> left: @image-url("../icons/left.svg");
+    out property <image> right: @image-url("../icons/right.svg");
+    out property <image> back: @image-url("../icons/back.svg");
+    out property <image> external: @image-url("../icons/external.svg");
+    out property <image> download: @image-url("../icons/download.svg");
+    out property <image> upload: @image-url("../icons/upload.svg");
+    out property <image> check: @image-url("../icons/check.svg");
+    out property <image> app: @image-url("../icons/app.svg");
+    out property <image> shazam: @image-url("../icons/shazam.svg");
+    out property <image> play: @image-url("../icons/play.svg");
+    out property <image> pause: @image-url("../icons/pause.svg");
+    out property <image> previous: @image-url("../icons/previous.svg");
+    out property <image> next: @image-url("../icons/next.svg");
+    out property <image> music: @image-url("../icons/music.svg");
+    out property <image> bolt: @image-url("../icons/bolt.svg");
+    out property <image> dot: @image-url("../icons/dot.svg");
+    out property <image> stop: @image-url("../icons/stop.svg");
+    out property <image> spark: @image-url("../icons/spark.svg");
+    out property <image> shape-0: @image-url("../icons/shape-0.svg");
+    out property <image> shape-1: @image-url("../icons/shape-1.svg");
+    out property <image> shape-2: @image-url("../icons/shape-2.svg");
+    out property <image> shape-3: @image-url("../icons/shape-3.svg");
+    out property <image> shape-4: @image-url("../icons/shape-4.svg");
+    out property <image> shape-5: @image-url("../icons/shape-5.svg");
+    out property <image> shape-6: @image-url("../icons/shape-6.svg");
+    out property <image> shape-7: @image-url("../icons/shape-7.svg");
+    out property <image> devices: @image-url("../icons/devices.svg");
+    out property <image> sun: @image-url("../icons/sun.svg");
+}
+
+export component IconLabel inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <color> tint: #e2e8f0;
+    in property <length> font-size: 11px;
+    in property <int> font-weight: 600;
+    in property <length> icon-size: 13px;
+
+    HorizontalLayout {
+        alignment: center;
+        spacing: 4px;
+        if root.icon.width > 0: Image {
+            width: root.icon-size;
+            height: root.icon-size;
+            y: (parent.height - self.height) / 2;
+            source: root.icon;
+            colorize: root.tint;
+            image-fit: contain;
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: root.tint;
+            font-size: root.font-size;
+            font-weight: root.font-weight;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+}

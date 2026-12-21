@@ -1,0 +1,277 @@
+import { Icons } from "shared/icons.slint";
+import { Theme } from "shared/theme.slint";
+import { MiniChip, LoadingBar, LoadingDots } from "shared/components.slint";
+
+export global PhoneState {
+    in property <bool> tools-ok: false;
+    in property <bool> installing: false;
+    in property <bool> busy: false;
+    in property <bool> enabled: false;
+    in property <bool> connected: false;
+    in property <bool> wifi: false;
+    in property <bool> live: false;
+    in property <string> name: "";
+    in property <string> battery-text: "";
+    in property <bool> screen-off: true;
+    in property <bool> audio: true;
+    in property <bool> has-saved-ip: false;
+    in property <string> status: "Android service OFF (0 MB RAM)";
+
+    callback install-tools();
+    callback toggle-service();
+    callback toggle-live();
+    callback wifi-action();
+    callback toggle-screen-off();
+    callback toggle-audio();
+    callback send-key(int); // 0=Back, 1=Home, 2=Recents, 3=Lock
+}
+
+export component PhoneCollapsed inherits HorizontalLayout {
+    in property <float> split-left: 0.0;
+    in property <float> split-right: 0.0;
+
+    spacing: 8px;
+
+    Rectangle {
+        width: 8px; height: 8px;
+        y: (parent.height - self.height) * 0.5;
+        border-radius: 4px;
+        background: PhoneState.live ? #10b981 : (PhoneState.connected ? #60a5fa : #64748b);
+    }
+
+    if root.split-left < 0.4: Text {
+        text: PhoneState.live ? "LIVE" : "ANDROID";
+        color: PhoneState.live ? #34d399 : #94a3b8;
+        font-size: 11px; font-weight: 750;
+        vertical-alignment: center;
+    }
+
+    Text {
+        text: !PhoneState.enabled
+            ? "Android · OFF"
+            : (PhoneState.connected
+                ? PhoneState.name
+                : (PhoneState.tools-ok ? "No Android Connected" : "Install scrcpy"));
+        color: PhoneState.connected ? #f8fafc : #94a3b8;
+        font-size: 12.5px; font-weight: 650;
+        vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+    }
+
+    if root.split-right < 0.4 && (PhoneState.installing || PhoneState.busy): LoadingDots {
+        active: true;
+        y: (parent.height - self.height) * 0.5;
+        dot-color: #38bdf8;
+        dot-size: 3.5px;
+    }
+
+    if root.split-right < 0.4 && PhoneState.battery-text != "": Text {
+        text: PhoneState.battery-text;
+        color: #e2e8f0; font-size: 12px; font-weight: 700;
+        vertical-alignment: center;
+    }
+
+    if root.split-right < 0.4 && PhoneState.connected: Rectangle {
+        width: 34px; height: 19px;
+        y: (parent.height - self.height) * 0.5;
+        border-radius: 5px;
+        background: #ffffff18;
+
+        Text {
+            text: PhoneState.wifi ? "WiFi" : "USB";
+            color: #cbd5e1; font-size: 10px; font-weight: 700;
+            horizontal-alignment: center; vertical-alignment: center;
+        }
+    }
+}
+
+export component PhoneExpanded inherits Rectangle {
+    background: transparent;
+
+    if !PhoneState.tools-ok: VerticalLayout {
+        alignment: center;
+        spacing: 10px;
+
+        Text { text: PhoneState.installing ? "Installing scrcpy + adb..." : "Android Live Mirror & Control"; color: #f8fafc; font-size: 14px; font-weight: 700; horizontal-alignment: center; }
+        Text { text: PhoneState.status; color: #94a3b8; font-size: 11.5px; horizontal-alignment: center; wrap: word-wrap; }
+
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 196px; height: 34px; border-radius: 10px;
+                background: PhoneState.installing ? #3b82f6 : (inst-ta.has-hover ? #ffffff : #e2e8f0);
+
+                Text {
+                    text: PhoneState.installing ? "Downloading..." : "Install scrcpy (1-Click)";
+                    color: PhoneState.installing ? #ffffff : #090a0d;
+                    font-size: 12.5px; font-weight: 750;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+
+                inst-ta := TouchArea {
+                    enabled: !PhoneState.installing;
+                    mouse-cursor: pointer;
+                    clicked => { PhoneState.install-tools(); }
+                }
+            }
+        }
+
+        if PhoneState.installing: HorizontalLayout {
+            alignment: center;
+            LoadingBar {
+                width: 220px;
+                bar-height: 4px;
+                active: true;
+                bar-color: #38bdf8;
+            }
+        }
+    }
+
+    if PhoneState.tools-ok && !PhoneState.enabled: VerticalLayout {
+        alignment: center;
+        spacing: 10px;
+
+        Text { text: "Android Bridge · OFF"; color: #f8fafc; font-size: 14px; font-weight: 700; horizontal-alignment: center; }
+        Text { text: "ADB daemon stopped (0 MB RAM · 0% CPU)"; color: #94a3b8; font-size: 11.5px; horizontal-alignment: center; }
+
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 164px; height: 34px; border-radius: 10px;
+                background: pwr-on-ta.has-hover ? #ffffff : #e2e8f0;
+
+                Text { text: "Turn ON Android"; color: #090a0d; font-size: 12.5px; font-weight: 750; horizontal-alignment: center; vertical-alignment: center; }
+                pwr-on-ta := TouchArea { mouse-cursor: pointer; clicked => { PhoneState.toggle-service(); } }
+            }
+        }
+    }
+
+    if PhoneState.tools-ok && PhoneState.enabled: VerticalLayout {
+        spacing: 8px;
+
+        HorizontalLayout {
+            height: 36px;
+            spacing: 6px;
+
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 10px;
+                background: PhoneState.live ? #10b98122 : Theme.card-bg;
+                border-width: 1px;
+                border-color: PhoneState.busy ? #38bdf866 : (PhoneState.live ? #10b98155 : Theme.card-border);
+                clip: true;
+
+                HorizontalLayout {
+                    padding-left: 11px; padding-right: 10px; spacing: 8px;
+
+                    if !PhoneState.busy: Rectangle {
+                        width: 8px; height: 8px;
+                        y: (parent.height - self.height) * 0.5;
+                        border-radius: 4px;
+                        background: PhoneState.live ? #10b981 : (PhoneState.connected ? #60a5fa : #475569);
+                    }
+
+                    if PhoneState.busy: LoadingDots {
+                        active: true;
+                        y: (parent.height - self.height) * 0.5;
+                        dot-color: #38bdf8;
+                        dot-size: 4px;
+                    }
+
+                    Text {
+                        text: PhoneState.status;
+                        color: PhoneState.busy ? #7dd3fc : (PhoneState.live ? #6ee7b7 : #e2e8f0);
+                        font-size: 12px; font-weight: 650;
+                        vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                    }
+
+                    if PhoneState.battery-text != "": Text {
+                        text: PhoneState.battery-text;
+                        color: #cbd5e1; font-size: 11.5px; font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if PhoneState.busy: LoadingBar {
+                    x: 0px;
+                    y: parent.height - 2.5px;
+                    width: parent.width;
+                    bar-height: 2.5px;
+                    active: true;
+                    bar-color: #38bdf8;
+                }
+            }
+
+            Rectangle {
+                width: 96px; border-radius: 10px;
+                background: PhoneState.live
+                    ? (live-ta.has-hover ? #dc2626 : #ef4444)
+                    : (PhoneState.connected ? (live-ta.has-hover ? #ffffff : #e2e8f0) : #1e222e);
+
+                Text {
+                    text: PhoneState.live ? "Stop Live" : "Live";
+                    color: PhoneState.live ? #ffffff : (PhoneState.connected ? #090a0d : #64748b);
+                    font-size: 12px; font-weight: 750;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+
+                live-ta := TouchArea {
+                    enabled: !PhoneState.busy && (PhoneState.connected || PhoneState.live);
+                    mouse-cursor: pointer;
+                    clicked => { PhoneState.toggle-live(); }
+                }
+            }
+
+            Rectangle {
+                width: 44px; border-radius: 10px;
+                background: pwr-off-ta.has-hover ? #ef444444 : Theme.btn-bg;
+                border-width: 1px; border-color: #ef444455;
+
+                Text { text: "OFF"; color: #fca5a5; font-size: 11px; font-weight: 750; horizontal-alignment: center; vertical-alignment: center; }
+                pwr-off-ta := TouchArea {
+                    enabled: !PhoneState.busy;
+                    mouse-cursor: pointer;
+                    clicked => { PhoneState.toggle-service(); }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            height: 28px;
+            spacing: 6px;
+
+            MiniChip {
+                label: PhoneState.wifi
+                    ? "Switch USB"
+                    : (PhoneState.connected ? "Switch Wi-Fi" : (PhoneState.has-saved-ip ? "Reconnect Wi-Fi" : "Wi-Fi"));
+                active: PhoneState.wifi;
+                active-bg: #10b98133;
+                horizontal-stretch: 1; height: 28px;
+                clicked => { PhoneState.wifi-action(); }
+            }
+
+            MiniChip {
+                label: PhoneState.screen-off ? "Screen: OFF" : "Screen: ON";
+                active: PhoneState.screen-off; active-bg: #3b82f633;
+                horizontal-stretch: 1; height: 28px;
+                clicked => { PhoneState.toggle-screen-off(); }
+            }
+
+            MiniChip {
+                label: PhoneState.audio ? "Audio: ON" : "Audio: OFF";
+                active: PhoneState.audio; active-bg: #3b82f633;
+                horizontal-stretch: 1; height: 28px;
+                clicked => { PhoneState.toggle-audio(); }
+            }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 6px;
+
+            MiniChip { icon: Icons.left; label: "Back"; horizontal-stretch: 1; height: 32px; clicked => { PhoneState.send-key(0); } }
+            MiniChip { icon: Icons.dot; label: "Home"; horizontal-stretch: 1; height: 32px; clicked => { PhoneState.send-key(1); } }
+            MiniChip { icon: Icons.stop; label: "Apps"; horizontal-stretch: 1; height: 32px; clicked => { PhoneState.send-key(2); } }
+            MiniChip { label: "Lock"; horizontal-stretch: 1; height: 32px; clicked => { PhoneState.send-key(3); } }
+        }
+    }
+}

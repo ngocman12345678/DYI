@@ -1,0 +1,258 @@
+import { Icons } from "shared/icons.slint";
+import { Theme } from "shared/theme.slint";
+import { SoundWave } from "shared/components.slint";
+
+export global MediaState {
+    in property <bool> has-session: false;
+    in property <bool> playing: false;
+    in property <bool> can-prev: false;
+    in property <bool> can-next: false;
+    in property <bool> skip-failed: false;
+    in property <string> title: "";
+    in property <string> artist: "";
+    in property <image> cover;
+    in property <bool> has-cover: false;
+    in property <color> accent: #e2e8f0;
+    in property <float> progress: 0.0;
+    in property <string> pos-text: "0:00";
+    in property <string> dur-text: "0:00";
+
+    in property <float> wave-0: 0.22;
+    in property <float> wave-1: 0.22;
+    in property <float> wave-2: 0.22;
+    in property <float> wave-3: 0.22;
+
+    callback prev();
+    callback play-pause();
+    callback next();
+    callback seek(float);
+}
+
+export component MediaCollapsed inherits HorizontalLayout {
+    in property <float> split-left: 0.0;
+    in property <float> split-right: 0.0;
+
+    spacing: 8px;
+
+    if root.split-left < 0.4: Rectangle {
+        width: 22px;
+        height: 22px;
+        y: (parent.height - self.height) * 0.5;
+        border-radius: 6px;
+        background: #171a24;
+        border-width: 1px;
+        border-color: #ffffff18;
+        clip: true;
+
+        if MediaState.has-cover: Image {
+            width: 100%; height: 100%;
+            source: MediaState.cover;
+            image-fit: cover;
+        }
+        if !MediaState.has-cover: Image { source: Icons.music; colorize: MediaState.accent; width: 12px; height: 12px; image-fit: contain; }
+    }
+
+    Text {
+        min-width: 0px;
+        horizontal-stretch: 1;
+        text: MediaState.has-session
+            ? (MediaState.title != "" ? MediaState.title : "Playing Media")
+            : "No Media Playing";
+        color: MediaState.has-session ? #f8fafc : #94a3b8;
+        font-size: 12.5px;
+        font-weight: 650;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    if root.split-right < 0.4: SoundWave {
+        width: 24px;
+        height: 100%;
+        bar-color: MediaState.playing ? MediaState.accent : #475569;
+        max-h: 16px;
+        bar-w: 2.8px;
+        w0: MediaState.wave-0;
+        w1: MediaState.wave-1;
+        w2: MediaState.wave-2;
+        w3: MediaState.wave-3;
+    }
+}
+
+export component MediaExpanded inherits Rectangle {
+    in property <length> card-radius: 11px;
+    background: transparent;
+    min-width: 0px;
+    clip: true;
+
+    if !MediaState.has-session: VerticalLayout {
+        width: 100%;
+        height: 100%;
+        alignment: center;
+        spacing: 5px;
+
+        Image { source: Icons.music; colorize: #475569; width: 22px; height: 22px; image-fit: contain; }
+        Text { text: "No Media Playing"; color: #cbd5e1; font-size: 13px; font-weight: 650; horizontal-alignment: center; }
+        Text { text: "Play music or video on Spotify, YouTube, or any app"; color: #64748b; font-size: 11px; horizontal-alignment: center; overflow: elide; }
+    }
+
+    if MediaState.has-session: VerticalLayout {
+        width: 100%;
+        height: 100%;
+        spacing: 6px;
+
+        HorizontalLayout {
+            height: 52px;
+            spacing: 10px;
+
+            Rectangle {
+                width: 50px; height: 50px; y: 1px;
+                border-radius: root.card-radius;
+                background: Theme.icon-box-bg;
+                border-width: 1px;
+                border-color: Theme.btn-border;
+                clip: true;
+
+                if MediaState.has-cover: Image {
+                    width: 100%; height: 100%;
+                    source: MediaState.cover;
+                    image-fit: cover;
+                }
+                if !MediaState.has-cover: Image { source: Icons.music; colorize: MediaState.accent; width: 22px; height: 22px; image-fit: contain; }
+            }
+
+            // Clipped zero-min-width container ensures long titles NEVER expand DYI/header width
+            Rectangle {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                background: transparent;
+                clip: true;
+
+                VerticalLayout {
+                    width: 100%;
+                    height: 100%;
+                    alignment: center;
+                    spacing: 2px;
+
+                    Text {
+                        min-width: 0px;
+                        text: MediaState.title != "" ? MediaState.title : "Unknown Track";
+                        color: #f8fafc; font-size: 14px; font-weight: 700; overflow: elide;
+                    }
+                    Text {
+                        min-width: 0px;
+                        text: MediaState.skip-failed ? "Player declined track change"
+                            : (prev-ta.has-hover && !MediaState.can-prev) ? "Previous track unavailable"
+                            : (next-ta.has-hover && !MediaState.can-next) ? "Next track unavailable"
+                            : MediaState.artist != "" ? MediaState.artist : "Media Session";
+                        color: #94a3b8; font-size: 11.5px; font-weight: 500; overflow: elide;
+                    }
+                }
+            }
+
+            Rectangle {
+                width: 36px; height: 28px;
+                y: (parent.height - self.height) * 0.5;
+                border-radius: 8px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+
+                SoundWave {
+                    width: 100%; height: 100%;
+                    bar-color: MediaState.accent;
+                    max-h: 16px; bar-w: 2.8px;
+                    w0: MediaState.wave-0; w1: MediaState.wave-1;
+                    w2: MediaState.wave-2; w3: MediaState.wave-3;
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 2px;
+
+            seek-area := Rectangle {
+                height: 12px;
+                background: transparent;
+
+                Rectangle {
+                    y: 4px; width: parent.width;
+                    height: seek-ta.has-hover ? 5.5px : 4px;
+                    border-radius: 3px;
+                    background: #ffffff1c;
+                    clip: true;
+
+                    Rectangle {
+                        x: 0px; y: 0px;
+                        width: parent.width * clamp(MediaState.progress, 0.0, 1.0);
+                        height: parent.height;
+                        border-radius: 3px;
+                        background: MediaState.accent;
+                    }
+                }
+
+                seek-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    pointer-event(ev) => {
+                        if (ev.kind == PointerEventKind.down) {
+                            let r = clamp(self.mouse-x / max(1px, seek-area.width), 0.0, 1.0);
+                            MediaState.seek(r);
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                height: 13px;
+                Text { text: MediaState.pos-text; color: #8e96a8; font-size: 10.5px; font-weight: 600; }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: MediaState.dur-text; color: #8e96a8; font-size: 10.5px; font-weight: 600; }
+            }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: 14px;
+
+            Rectangle {
+                width: 36px; height: 30px;
+                y: (parent.height - self.height) * 0.5;
+                border-radius: 9px;
+                opacity: MediaState.can-prev ? 1.0 : 0.38;
+                background: MediaState.can-prev && prev-ta.has-hover ? Theme.chip-hover : Theme.chip-bg;
+                border-width: 1px; border-color: Theme.chip-border;
+
+                Image { source: Icons.previous; colorize: Theme.text-primary; width: 13px; height: 13px; image-fit: contain; }
+                prev-ta := TouchArea {
+                    mouse-cursor: MediaState.can-prev ? pointer : default;
+                    clicked => { if (MediaState.can-prev) { MediaState.prev(); } }
+                }
+            }
+
+            Rectangle {
+                width: 48px; height: 32px;
+                y: (parent.height - self.height) * 0.5;
+                border-radius: 11px;
+                background: play-ta.has-hover ? #ffffff : #e2e8f0;
+
+                Image { source: MediaState.playing ? Icons.pause : Icons.play; colorize: #090a0d; width: 14px; height: 14px; image-fit: contain; }
+                play-ta := TouchArea { mouse-cursor: pointer; clicked => { MediaState.play-pause(); } }
+            }
+
+            Rectangle {
+                width: 36px; height: 30px;
+                y: (parent.height - self.height) * 0.5;
+                border-radius: 9px;
+                opacity: MediaState.can-next ? 1.0 : 0.38;
+                background: MediaState.can-next && next-ta.has-hover ? Theme.chip-hover : Theme.chip-bg;
+                border-width: 1px; border-color: Theme.chip-border;
+
+                Image { source: Icons.next; colorize: Theme.text-primary; width: 13px; height: 13px; image-fit: contain; }
+                next-ta := TouchArea {
+                    mouse-cursor: MediaState.can-next ? pointer : default;
+                    clicked => { if (MediaState.can-next) { MediaState.next(); } }
+                }
+            }
+        }
+    }
+}

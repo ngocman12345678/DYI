@@ -1,0 +1,200 @@
+import { Theme } from "shared/theme.slint";
+import { MiniChip } from "shared/components.slint";
+
+export global AutoclickState {
+    in property <bool> running: false;
+    in property <int> count: 0;
+    in-out property <int> interval-ms: 100;
+    in-out property <int> button: 0;      // 0=Left, 1=Right, 2=Middle
+    in-out property <bool> jitter: true;
+    in-out property <int> hotkey: 0;      // 0=F6, 1=F7, 2=F8
+    in property <string> hotkey-label: "F6";
+    in property <string> cps-text: "10/s";
+
+    callback toggle();
+    callback set-interval(int);
+    callback set-button(int);
+    callback toggle-jitter();
+    callback set-hotkey(int);
+}
+
+export component AutoclickCollapsed inherits HorizontalLayout {
+    in property <float> split-left: 0.0;
+    in property <float> split-right: 0.0;
+
+    spacing: 8px;
+
+    Rectangle {
+        width: 8px; height: 8px;
+        y: (parent.height - self.height) * 0.5;
+        border-radius: 4px;
+        background: AutoclickState.running ? #f59e0b : #64748b;
+    }
+
+    Text {
+        text: AutoclickState.running ? "CLICKING" : "AUTOCLICK";
+        color: AutoclickState.running ? #fbbf24 : #e2e8f0;
+        font-size: 12px; font-weight: 750;
+        vertical-alignment: center;
+    }
+
+    if root.split-left < 0.4: Text {
+        text: AutoclickState.cps-text;
+        color: #94a3b8; font-size: 11.5px; font-weight: 600;
+        vertical-alignment: center;
+    }
+
+    Rectangle { horizontal-stretch: 1; }
+
+    if root.split-right < 0.4 && AutoclickState.running: Text {
+        text: "#" + AutoclickState.count;
+        color: #f8fafc; font-size: 13px; font-weight: 700;
+        vertical-alignment: center;
+    }
+
+    if root.split-right < 0.4: Rectangle {
+        width: 28px; height: 19px;
+        y: (parent.height - self.height) * 0.5;
+        border-radius: 5px;
+        background: #ffffff18;
+
+        Text {
+            text: AutoclickState.hotkey-label;
+            color: #cbd5e1; font-size: 10px; font-weight: 700;
+            horizontal-alignment: center; vertical-alignment: center;
+        }
+    }
+}
+
+export component AutoclickExpanded inherits VerticalLayout {
+    spacing: 9px;
+
+    HorizontalLayout {
+        height: 36px;
+        spacing: 10px;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 10px;
+            background: AutoclickState.running ? #f59e0b22 : Theme.card-bg;
+            border-width: 1px;
+            border-color: AutoclickState.running ? #f59e0b55 : Theme.card-border;
+
+            HorizontalLayout {
+                padding-left: 12px; padding-right: 12px; spacing: 8px;
+
+                Rectangle {
+                    width: 8px; height: 8px;
+                    y: (parent.height - self.height) * 0.5;
+                    border-radius: 4px;
+                    background: AutoclickState.running ? #f59e0b : #475569;
+                }
+
+                Text {
+                    text: AutoclickState.running
+                        ? "CLICKING · #" + AutoclickState.count
+                        : "READY · " + AutoclickState.interval-ms + "ms (" + AutoclickState.cps-text + ")";
+                    color: AutoclickState.running ? #fcd34d : #e2e8f0;
+                    font-size: 12.5px; font-weight: 700;
+                    vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                }
+            }
+        }
+
+        Rectangle {
+            width: 118px;
+            border-radius: 10px;
+            background: AutoclickState.running
+                ? (ac-btn-ta.has-hover ? #dc2626 : #ef4444)
+                : (ac-btn-ta.has-hover ? #ffffff : #e2e8f0);
+
+            Text {
+                text: (AutoclickState.running ? "Stop (" : "Start (") + AutoclickState.hotkey-label + ")";
+                color: AutoclickState.running ? #ffffff : #090a0d;
+                font-size: 12.5px; font-weight: 750;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
+
+            ac-btn-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AutoclickState.toggle(); }
+            }
+        }
+    }
+
+    VerticalLayout {
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            Text { text: "SPEED"; color: Theme.text-dim; font-size: 10.5px; font-weight: 700; vertical-alignment: center; width: 44px; }
+            MiniChip { label: "10ms"; active: AutoclickState.interval-ms == 10; horizontal-stretch: 1; clicked => { AutoclickState.set-interval(10); } }
+            MiniChip { label: "25ms"; active: AutoclickState.interval-ms == 25; horizontal-stretch: 1; clicked => { AutoclickState.set-interval(25); } }
+            MiniChip { label: "50ms"; active: AutoclickState.interval-ms == 50; horizontal-stretch: 1; clicked => { AutoclickState.set-interval(50); } }
+            MiniChip { label: "100ms"; active: AutoclickState.interval-ms == 100; horizontal-stretch: 1; clicked => { AutoclickState.set-interval(100); } }
+            MiniChip { label: "250ms"; active: AutoclickState.interval-ms == 250; horizontal-stretch: 1; clicked => { AutoclickState.set-interval(250); } }
+        }
+
+        ac-track := Rectangle {
+            height: 14px;
+            background: transparent;
+            property <float> ratio: clamp((AutoclickState.interval-ms - 10.0) / 490.0, 0.0, 1.0);
+
+            Rectangle {
+                y: 4px; width: parent.width; height: 6px; border-radius: 3px; background: #ffffff18;
+                Rectangle {
+                    x: 0px; y: 0px;
+                    width: parent.width * ac-track.ratio;
+                    height: parent.height;
+                    border-radius: 3px;
+                    background: AutoclickState.running ? #f59e0b : #e2e8f0;
+                }
+            }
+
+            Rectangle {
+                x: clamp(parent.width * ac-track.ratio - 6px, 0px, parent.width - 12px);
+                y: 1px; width: 12px; height: 12px; border-radius: 6px; background: #f8fafc;
+            }
+
+            ac-sl-ta := TouchArea {
+                mouse-cursor: pointer;
+                pointer-event(ev) => {
+                    if (self.pressed || ev.kind == PointerEventKind.down) {
+                        let r = clamp(self.mouse-x / max(1px, ac-track.width), 0.0, 1.0);
+                        AutoclickState.set-interval(round(10.0 + r * 490.0));
+                    }
+                }
+                moved => {
+                    if (self.pressed) {
+                        let r = clamp(self.mouse-x / max(1px, ac-track.width), 0.0, 1.0);
+                        AutoclickState.set-interval(round(10.0 + r * 490.0));
+                    }
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 6px;
+
+        MiniChip { label: "Left"; active: AutoclickState.button == 0; width: 46px; clicked => { AutoclickState.set-button(0); } }
+        MiniChip { label: "Right"; active: AutoclickState.button == 1; width: 48px; clicked => { AutoclickState.set-button(1); } }
+        MiniChip { label: "Mid"; active: AutoclickState.button == 2; width: 40px; clicked => { AutoclickState.set-button(2); } }
+
+        Rectangle { width: 1px; height: 18px; y: 4px; background: #ffffff16; }
+
+        MiniChip {
+            label: AutoclickState.jitter ? "Jitter: ON" : "Jitter: OFF";
+            active: AutoclickState.jitter;
+            active-bg: #10b98133;
+            horizontal-stretch: 1;
+            clicked => { AutoclickState.toggle-jitter(); }
+        }
+
+        Rectangle { width: 1px; height: 18px; y: 4px; background: #ffffff16; }
+
+        MiniChip { label: "F6"; active: AutoclickState.hotkey == 0; width: 34px; clicked => { AutoclickState.set-hotkey(0); } }
+        MiniChip { label: "F7"; active: AutoclickState.hotkey == 1; width: 34px; clicked => { AutoclickState.set-hotkey(1); } }
+        MiniChip { label: "F8"; active: AutoclickState.hotkey == 2; width: 34px; clicked => { AutoclickState.set-hotkey(2); } }
+    }
+}
