@@ -2,7 +2,7 @@ use crate::core::platform::HitRect;
 use crate::core::spring::{Spring, SpringParams};
 
 pub const WINDOW_WIDTH: f32 = 560.0;
-pub const WINDOW_HEIGHT: f32 = 248.0;
+pub const WINDOW_HEIGHT: f32 = 404.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DyiShape {
@@ -280,6 +280,10 @@ pub struct DyiSpringRig {
     pub time_scale: f32,
 
     clock_visible: bool,
+    active_tab: i32,
+    ffmpeg_tall: bool,
+    shazam_height: f32,
+    torrent_height: f32,
     hover_inside: bool,
     exit_grace_remaining: f32,
 
@@ -310,6 +314,10 @@ impl DyiSpringRig {
             params: SpringParams::APPLE_SNAPPY,
             time_scale: 1.0,
             clock_visible: false,
+            active_tab: 0,
+            ffmpeg_tall: false,
+            shazam_height: 294.0,
+            torrent_height: 214.0,
             hover_inside: false,
             exit_grace_remaining: 0.0,
             width: Spring::new(t.width),
@@ -335,8 +343,61 @@ impl DyiSpringRig {
         self.apply_targets();
     }
 
+    pub fn set_active_tab(&mut self, tab: i32) {
+        if self.active_tab != tab {
+            self.active_tab = tab;
+            if self.expanded {
+                self.apply_targets();
+            }
+        }
+    }
+
+    pub fn set_ffmpeg_tall(&mut self, tall: bool) {
+        if self.ffmpeg_tall != tall {
+            self.ffmpeg_tall = tall;
+            if self.expanded && self.active_tab == 6 {
+                self.apply_targets();
+            }
+        }
+    }
+
+    pub fn set_shazam_height(&mut self, height: f32) {
+        let clamped = height.clamp(214.0, 380.0);
+        if (self.shazam_height - clamped).abs() > 0.5 {
+            self.shazam_height = clamped;
+            if self.expanded && self.active_tab == 7 {
+                self.apply_targets();
+            }
+        }
+    }
+
+    pub fn set_torrent_height(&mut self, height: f32) {
+        let clamped = height.clamp(214.0, 380.0);
+        if (self.torrent_height - clamped).abs() > 0.5 {
+            self.torrent_height = clamped;
+            if self.expanded && self.active_tab == 8 {
+                self.apply_targets();
+            }
+        }
+    }
+
     fn apply_targets(&mut self) {
         let mut t = DyiTargets::for_state(self.current_shape, self.expanded);
+        let flush_extra = match self.current_shape {
+            DyiShape::Notch | DyiShape::Trapezoid => 6.0,
+            _ => 0.0,
+        };
+        if self.expanded {
+            if self.active_tab == 0 {
+                t.height = 350.0 + flush_extra;
+            } else if self.active_tab == 6 && self.ffmpeg_tall {
+                t.height = 374.0 + flush_extra;
+            } else if self.active_tab == 7 {
+                t.height = self.shazam_height + flush_extra;
+            } else if self.active_tab == 8 {
+                t.height = self.torrent_height + flush_extra;
+            }
+        }
         if self.clock_visible && !self.expanded {
             match self.current_shape {
                 DyiShape::Stealth => {
@@ -704,6 +765,59 @@ mod tests {
                 if f.sat_r_w > 1.0 {
                     assert!(f.sat_r_x >= 0.0 && f.sat_r_x + f.sat_r_w <= WINDOW_WIDTH + 0.5);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn ffmpeg_tall_expanded_stays_within_window_bounds() {
+        for idx in 0..8 {
+            let shape = DyiShape::from_index(idx);
+            let mut rig = DyiSpringRig::new(shape);
+            rig.set_active_tab(6);
+            rig.set_ffmpeg_tall(true);
+            rig.set_expanded(true);
+            for _ in 0..360 {
+                rig.step(1.0 / 120.0);
+            }
+            let f = rig.frame();
+            assert!(f.main_h >= 373.0, "expected tall FFmpeg height for {:?}, got {}", shape, f.main_h);
+            assert!(
+                f.main_y + f.main_h <= WINDOW_HEIGHT + 0.5,
+                "shape {:?} FFmpeg tall out of bounds: y={}, h={}",
+                shape,
+                f.main_y,
+                f.main_h
+            );
+        }
+    }
+
+    #[test]
+    fn shazam_and_torrent_expanded_stay_within_window_bounds() {
+        for idx in 0..8 {
+            let shape = DyiShape::from_index(idx);
+            let mut rig = DyiSpringRig::new(shape);
+            rig.set_expanded(true);
+            for (tab, h) in [(7, 312.0_f32), (8, 314.0_f32)] {
+                rig.set_active_tab(tab);
+                if tab == 7 {
+                    rig.set_shazam_height(h);
+                } else {
+                    rig.set_torrent_height(h);
+                }
+                for _ in 0..360 {
+                    rig.step(1.0 / 120.0);
+                }
+                let f = rig.frame();
+                assert!(f.main_h >= h - 1.0, "tab {} shape {:?} h={}", tab, shape, f.main_h);
+                assert!(
+                    f.main_y + f.main_h <= WINDOW_HEIGHT + 0.5,
+                    "tab {} shape {:?} out of bounds: y={}, h={}",
+                    tab,
+                    shape,
+                    f.main_y,
+                    f.main_h
+                );
             }
         }
     }

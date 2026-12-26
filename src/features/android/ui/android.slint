@@ -41,7 +41,7 @@ export component PhoneCollapsed inherits HorizontalLayout {
 
     if root.split-left < 0.4: Text {
         text: PhoneState.live ? "LIVE" : "ANDROID";
-        color: PhoneState.live ? #34d399 : #94a3b8;
+        color: PhoneState.live ? #34d399 : Theme.text-muted;
         font-size: 11px; font-weight: 750;
         vertical-alignment: center;
     }
@@ -52,7 +52,7 @@ export component PhoneCollapsed inherits HorizontalLayout {
             : (PhoneState.connected
                 ? PhoneState.name
                 : (PhoneState.tools-ok ? "No Android Connected" : "Install scrcpy"));
-        color: PhoneState.connected ? #f8fafc : #94a3b8;
+        color: PhoneState.connected ? Theme.text-primary : Theme.text-muted;
         font-size: 12.5px; font-weight: 650;
         vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
     }
@@ -78,21 +78,22 @@ export component PhoneCollapsed inherits HorizontalLayout {
 
         Text {
             text: PhoneState.wifi ? "WiFi" : "USB";
-            color: #cbd5e1; font-size: 10px; font-weight: 700;
+            color: Theme.text-secondary; font-size: 10px; font-weight: 700;
             horizontal-alignment: center; vertical-alignment: center;
         }
     }
 }
 
 export component PhoneExpanded inherits Rectangle {
+    in property <length> card-radius: 10px;
     background: transparent;
 
     if !PhoneState.tools-ok: VerticalLayout {
         alignment: center;
         spacing: 10px;
 
-        Text { text: PhoneState.installing ? "Installing scrcpy + adb..." : "Android Live Mirror & Control"; color: #f8fafc; font-size: 14px; font-weight: 700; horizontal-alignment: center; }
-        Text { text: PhoneState.status; color: #94a3b8; font-size: 11.5px; horizontal-alignment: center; wrap: word-wrap; }
+        Text { text: PhoneState.installing ? "Installing scrcpy + adb..." : "Android Live Mirror & Control"; color: Theme.text-primary; font-size: 14px; font-weight: 700; horizontal-alignment: center; }
+        Text { text: PhoneState.status; color: Theme.text-muted; font-size: 11.5px; horizontal-alignment: center; wrap: word-wrap; overflow: elide; }
 
         HorizontalLayout {
             alignment: center;
@@ -130,8 +131,8 @@ export component PhoneExpanded inherits Rectangle {
         alignment: center;
         spacing: 10px;
 
-        Text { text: "Android Bridge · OFF"; color: #f8fafc; font-size: 14px; font-weight: 700; horizontal-alignment: center; }
-        Text { text: "ADB daemon stopped (0 MB RAM · 0% CPU)"; color: #94a3b8; font-size: 11.5px; horizontal-alignment: center; }
+        Text { text: "Android Bridge · OFF"; color: Theme.text-primary; font-size: 14px; font-weight: 700; horizontal-alignment: center; }
+        Text { text: "ADB daemon stopped (0 MB RAM · 0% CPU)"; color: Theme.text-muted; font-size: 11.5px; horizontal-alignment: center; }
 
         HorizontalLayout {
             alignment: center;
@@ -154,7 +155,7 @@ export component PhoneExpanded inherits Rectangle {
 
             Rectangle {
                 horizontal-stretch: 1;
-                border-radius: 10px;
+                border-radius: root.card-radius;
                 background: PhoneState.live ? #10b98122 : Theme.card-bg;
                 border-width: 1px;
                 border-color: PhoneState.busy ? #38bdf866 : (PhoneState.live ? #10b98155 : Theme.card-border);
@@ -186,7 +187,7 @@ export component PhoneExpanded inherits Rectangle {
 
                     if PhoneState.battery-text != "": Text {
                         text: PhoneState.battery-text;
-                        color: #cbd5e1; font-size: 11.5px; font-weight: 700;
+                        color: Theme.text-secondary; font-size: 11.5px; font-weight: 700;
                         vertical-alignment: center;
                     }
                 }
@@ -244,6 +245,7 @@ export component PhoneExpanded inherits Rectangle {
                     ? "Switch USB"
                     : (PhoneState.connected ? "Switch Wi-Fi" : (PhoneState.has-saved-ip ? "Reconnect Wi-Fi" : "Wi-Fi"));
                 active: PhoneState.wifi;
+                enabled: !PhoneState.busy;
                 active-bg: #10b98133;
                 horizontal-stretch: 1; height: 28px;
                 clicked => { PhoneState.wifi-action(); }
@@ -252,6 +254,7 @@ export component PhoneExpanded inherits Rectangle {
             MiniChip {
                 label: PhoneState.screen-off ? "Screen: OFF" : "Screen: ON";
                 active: PhoneState.screen-off; active-bg: #3b82f633;
+                enabled: !PhoneState.busy && PhoneState.connected;
                 horizontal-stretch: 1; height: 28px;
                 clicked => { PhoneState.toggle-screen-off(); }
             }
@@ -259,6 +262,7 @@ export component PhoneExpanded inherits Rectangle {
             MiniChip {
                 label: PhoneState.audio ? "Audio: ON" : "Audio: OFF";
                 active: PhoneState.audio; active-bg: #3b82f633;
+                enabled: !PhoneState.busy && PhoneState.connected;
                 horizontal-stretch: 1; height: 28px;
                 clicked => { PhoneState.toggle-audio(); }
             }
@@ -268,10 +272,10 @@ export component PhoneExpanded inherits Rectangle {
             vertical-stretch: 1;
             spacing: 6px;
 
-            MiniChip { icon: Icons.left; label: "Back"; horizontal-stretch: 1; height: 32px; clicked => { PhoneState.send-key(0); } }
-            MiniChip { icon: Icons.dot; label: "Home"; horizontal-stretch: 1; height: 32px; clicked => { PhoneState.send-key(1); } }
-            MiniChip { icon: Icons.stop; label: "Apps"; horizontal-stretch: 1; height: 32px; clicked => { PhoneState.send-key(2); } }
-            MiniChip { label: "Lock"; horizontal-stretch: 1; height: 32px; clicked => { PhoneState.send-key(3); } }
+            MiniChip { icon: Icons.left; label: "Back"; enabled: !PhoneState.busy && PhoneState.connected; horizontal-stretch: 1; height: 32px; clicked => { PhoneState.send-key(0); } }
+            MiniChip { icon: Icons.dot; label: "Home"; enabled: !PhoneState.busy && PhoneState.connected; horizontal-stretch: 1; height: 32px; clicked => { PhoneState.send-key(1); } }
+            MiniChip { icon: Icons.stop; label: "Apps"; enabled: !PhoneState.busy && PhoneState.connected; horizontal-stretch: 1; height: 32px; clicked => { PhoneState.send-key(2); } }
+            MiniChip { icon: Icons.lock; label: "Lock"; enabled: !PhoneState.busy && PhoneState.connected; horizontal-stretch: 1; height: 32px; clicked => { PhoneState.send-key(3); } }
         }
     }
 }

@@ -11,8 +11,18 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 use super::file_index::FileIndex;
 use crate::core::platform::{self, TaskbarApp};
 
-pub const SPOTLIGHT_WIDTH: f32 = 640.0;
-pub const SPOTLIGHT_HEIGHT: f32 = 460.0;
+pub const SPOTLIGHT_WIDTH: f32 = 732.0;
+pub const SPOTLIGHT_HEIGHT: f32 = 468.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlassQuickCommand {
+    OpenTab(i32),
+    OpenSettings,
+    OpenTorrentManager,
+    OpenTelegramCloud,
+    LockScreen,
+    SleepPc,
+}
 
 #[derive(Debug, Clone)]
 pub enum SpotlightAction {
@@ -22,6 +32,7 @@ pub enum SpotlightAction {
     LaunchCommand(String),
     OpenFile(String),
     WebSearch(String),
+    GlassCommand(GlassQuickCommand),
     CalcResult,
 }
 
@@ -30,7 +41,8 @@ pub struct SpotlightItem {
     pub title: String,
     pub subtitle: String,
     pub badge: String,
-    pub kind: i32, // 0=Live, 1=App, 2=Sys, 3=Calc, 4=Web, 5=File, 6=Folder
+    pub kind: i32,      // 0=Live, 1=App, 2=Sys/Glass, 3=Calc, 4=Web, 5=File, 6=Folder
+    pub icon_kind: i32, // 0=app, 1=globe, 2=file-text, 3=folder, 4=film, 5=music, 6=cpu, 7=qr, 8=click, 9=ocr, 10=shazam, 11=torrent, 12=cloud, 13=settings, 14=lock, 15=moon, 16=bolt, 17=window
     pub reveal_path: Option<String>,
     pub action: SpotlightAction,
 }
@@ -143,91 +155,131 @@ impl SpotlightEngine {
         let (count, file_indexing) = self.file_index.stats();
         let apps_scanning = self.apps_scanning.load(Ordering::Relaxed);
         if file_indexing || apps_scanning {
-            format!("Indexing ({count} files)...")
+            format!("Đang lập chỉ mục ({count} tệp)...")
         } else if last_search_ms > 0.0 {
-            format!("{count} files · {:.2} ms", last_search_ms)
+            format!("{count} tệp · {:.2} ms", last_search_ms)
         } else {
-            format!("{count} files indexed")
+            format!("{count} tệp đã lập chỉ mục")
         }
     }
 
+    #[cfg(test)]
     pub fn search(
         &self,
         raw_query: &str,
         live_windows: &[TaskbarApp],
     ) -> (Vec<SpotlightItem>, f32) {
+        self.search_filtered(raw_query, live_windows, 0)
+    }
+
+    /// Filter-aware instant search matching `r3_5s` (`srch_44`):
+    /// `filter_mode`: 0=Tất cả, 1=Ứng dụng, 2=Tệp & Thư mục, 3=Lệnh nhanh
+    pub fn search_filtered(
+        &self,
+        raw_query: &str,
+        live_windows: &[TaskbarApp],
+        filter_mode: i32,
+    ) -> (Vec<SpotlightItem>, f32) {
         let query = raw_query.trim();
-        let mut results: Vec<SpotlightItem> = Vec::with_capacity(8);
+        let q_lower = query.to_lowercase();
+        let max_total: usize = 8;
+        let mut results: Vec<SpotlightItem> = Vec::with_capacity(max_total);
         let mut file_search_ms = 0.0_f32;
 
-        // 1. Instant Calculator
-        if !query.is_empty() {
+        let include_apps = filter_mode == 0 || filter_mode == 1;
+        let include_files = filter_mode == 0 || filter_mode == 2;
+        let include_cmds = filter_mode == 0 || filter_mode == 3;
+
+        // 1. Instant Calculator (All or Quick Commands)
+        if include_cmds && !query.is_empty() {
             if let Some(val) = evaluate_math_expr(query) {
                 let formatted = format_number(val);
+                let display_expr = query.strip_prefix('=').unwrap_or(query).trim();
                 results.push(SpotlightItem {
                     title: format!("= {formatted}"),
-                    subtitle: format!("Calculator · {query}"),
+                    subtitle: format!("Tính nhanh · {display_expr}"),
                     badge: "CALC".into(),
                     kind: 3,
+                    icon_kind: 16,
                     reveal_path: None,
                     action: SpotlightAction::CalcResult,
                 });
             }
         }
 
-        let q_lower = query.to_lowercase();
-
-        // 2. Live Running Windows (max 3 when searching so files have plenty of room)
-        let max_live = if q_lower.is_empty() { 4 } else { 2 };
-        let mut live_added = 0;
-        for win in live_windows {
-            if live_added >= max_live || results.len() >= 8 {
-                break;
-            }
-            let app_l = win.app_name.to_lowercase();
-            let title_l = win.title.to_lowercase();
-            if q_lower.is_empty() || app_l.contains(&q_lower) || title_l.contains(&q_lower) {
-                results.push(SpotlightItem {
-                    title: win.app_name.clone(),
-                    subtitle: win.title.clone(),
-                    badge: if win.is_focused {
-                        "ACTIVE".into()
+        // 2. Live Running Windows
+        if include_apps {
+            let max_live = match (filter_mode, q_lower.is_empty()) {
+                (1, true) => 5,
+                (1, false) => 4,
+                (_, true) => 3,
+                (_, false) => 2,
+            };
+            let mut live_added = 0;
+            for win in live_windows {
+                if live_added >= max_live || results.len() >= max_total {
+                    break;
+                }
+                let app_l = win.app_name.to_lowercase();
+                let title_l = win.title.to_lowercase();
+                if q_lower.is_empty() || app_l.contains(&q_lower) || title_l.contains(&q_lower) {
+                    let subtitle = if !win.title.is_empty()
+                        && !win.title.eq_ignore_ascii_case(&win.app_name)
+                    {
+                        format!("Ứng dụng · Đang mở · {}", win.title)
                     } else {
-                        "LIVE".into()
-                    },
-                    kind: 0,
-                    reveal_path: if win.exe_path.is_empty() {
-                        None
-                    } else {
-                        Some(win.exe_path.clone())
-                    },
-                    action: SpotlightAction::FocusWindow(win.hwnd),
-                });
-                live_added += 1;
+                        "Ứng dụng · Đang chạy".to_string()
+                    };
+                    let icon_kind = if is_browser_name(&app_l) { 1 } else { 17 };
+                    results.push(SpotlightItem {
+                        title: win.app_name.clone(),
+                        subtitle,
+                        badge: if win.is_focused {
+                            "ACTIVE".into()
+                        } else {
+                            "LIVE".into()
+                        },
+                        kind: 0,
+                        icon_kind,
+                        reveal_path: if win.exe_path.is_empty() {
+                            None
+                        } else {
+                            Some(win.exe_path.clone())
+                        },
+                        action: SpotlightAction::FocusWindow(win.hwnd),
+                    });
+                    live_added += 1;
+                }
             }
         }
 
-        // 3. Installed Start Menu, Desktop & Microsoft Store / MSIX Apps (max 4)
-        if !q_lower.is_empty() {
+        // 3. Installed Start Menu, Desktop & Microsoft Store / MSIX Apps
+        if include_apps && (!q_lower.is_empty() || filter_mode == 1) {
             let q_compact: String = q_lower.chars().filter(|c| !c.is_whitespace()).collect();
             let q_tokens: Vec<&str> = q_lower.split_whitespace().collect();
+            let max_apps = if filter_mode == 1 { max_total } else { 3 };
+            let cap_total = if filter_mode == 1 { max_total } else { 6 };
             if let Ok(apps) = self.installed_apps.lock() {
                 let mut exact_hits = Vec::new();
                 let mut prefix_hits = Vec::new();
                 let mut sub_hits = Vec::new();
-                for app in apps.iter() {
-                    if app.name_lower == q_lower || app.name_compact == q_compact {
-                        exact_hits.push(app);
-                    } else if app.name_lower.starts_with(&q_lower)
-                        || (!q_compact.is_empty() && app.name_compact.starts_with(&q_compact))
-                    {
-                        prefix_hits.push(app);
-                    } else if app.name_lower.contains(&q_lower)
-                        || (!q_compact.is_empty() && app.name_compact.contains(&q_compact))
-                        || (q_tokens.len() > 1
-                            && q_tokens.iter().all(|t| app.name_lower.contains(t)))
-                    {
-                        sub_hits.push(app);
+                if q_lower.is_empty() {
+                    prefix_hits.extend(apps.iter().take(max_total));
+                } else {
+                    for app in apps.iter() {
+                        if app.name_lower == q_lower || app.name_compact == q_compact {
+                            exact_hits.push(app);
+                        } else if app.name_lower.starts_with(&q_lower)
+                            || (!q_compact.is_empty() && app.name_compact.starts_with(&q_compact))
+                        {
+                            prefix_hits.push(app);
+                        } else if app.name_lower.contains(&q_lower)
+                            || (!q_compact.is_empty() && app.name_compact.contains(&q_compact))
+                            || (q_tokens.len() > 1
+                                && q_tokens.iter().all(|t| app.name_lower.contains(t)))
+                        {
+                            sub_hits.push(app);
+                        }
                     }
                 }
                 let mut app_added = 0;
@@ -236,7 +288,7 @@ impl SpotlightEngine {
                     .chain(prefix_hits)
                     .chain(sub_hits)
                 {
-                    if app_added >= 4 || results.len() >= 7 {
+                    if app_added >= max_apps || results.len() >= cap_total {
                         break;
                     }
                     let dup = results
@@ -244,22 +296,27 @@ impl SpotlightEngine {
                         .any(|r| r.title.eq_ignore_ascii_case(&app.name));
                     if !dup {
                         let (subtitle, reveal_path, action) = match &app.target {
-                            AppLaunchTarget::Shortcut(p) => (
-                                p.clone(),
-                                Some(p.clone()),
-                                SpotlightAction::LaunchShortcut(p.clone()),
-                            ),
+                            AppLaunchTarget::Shortcut(p) => {
+                                let parent = parent_dir_label(p);
+                                (
+                                    format!("Ứng dụng · {parent}"),
+                                    Some(p.clone()),
+                                    SpotlightAction::LaunchShortcut(p.clone()),
+                                )
+                            }
                             AppLaunchTarget::AppId(id) => (
-                                "Windows App".to_string(),
+                                "Ứng dụng · Windows Store".to_string(),
                                 None,
                                 SpotlightAction::LaunchAppId(id.clone()),
                             ),
                         };
+                        let icon_kind = if is_browser_name(&app.name_lower) { 1 } else { 0 };
                         results.push(SpotlightItem {
                             title: app.name.clone(),
                             subtitle,
                             badge: "APP".into(),
                             kind: 1,
+                            icon_kind,
                             reveal_path,
                             action,
                         });
@@ -269,67 +326,218 @@ impl SpotlightEngine {
             }
         }
 
-        // 4. Everything-style Instant File & Folder Search!
-        if q_lower.len() >= 2 {
-            let room = 7usize.saturating_sub(results.len()).max(3);
-            let (file_hits, ms) = self.file_index.search(query, room);
-            file_search_ms = ms;
-            for hit in file_hits {
-                if results.len() >= 7 {
+        // 4. Instant File & Folder Search
+        if include_files {
+            if filter_mode == 2 && q_lower.is_empty() {
+                for (name, path) in quick_user_folders() {
+                    if results.len() >= max_total {
+                        break;
+                    }
+                    results.push(SpotlightItem {
+                        title: name,
+                        subtitle: format!("Thư mục · {path}"),
+                        badge: "DIR".into(),
+                        kind: 6,
+                        icon_kind: 3,
+                        reveal_path: Some(path.clone()),
+                        action: SpotlightAction::OpenFile(path),
+                    });
+                }
+            } else if q_lower.len() >= 2 || (filter_mode == 2 && !q_lower.is_empty()) {
+                let room = if filter_mode == 2 {
+                    max_total.saturating_sub(results.len())
+                } else {
+                    6usize.saturating_sub(results.len()).clamp(2, 3)
+                };
+                let (file_hits, ms) = self.file_index.search(query, room);
+                file_search_ms = ms;
+                let cap_total = if filter_mode == 2 { max_total } else { 6 };
+                for hit in file_hits {
+                    if results.len() >= cap_total {
+                        break;
+                    }
+                    let subtitle = format_path_subtitle(&hit.full_path, hit.is_dir);
+                    results.push(SpotlightItem {
+                        title: hit.name,
+                        subtitle,
+                        badge: if hit.is_dir { "DIR".into() } else { "FILE".into() },
+                        kind: if hit.is_dir { 6 } else { 5 },
+                        icon_kind: if hit.is_dir { 3 } else { 2 },
+                        reveal_path: Some(hit.full_path.clone()),
+                        action: SpotlightAction::OpenFile(hit.full_path),
+                    });
+                }
+            }
+        }
+
+        // 5. GlassIsland Quick Commands (matches r3_5s `FFmpeg: Đổi sang MP4` etc.)
+        if include_cmds {
+            let glass_cmds: &[(&str, &str, &str, i32, GlassQuickCommand)] = &[
+                (
+                    "FFmpeg: Đổi sang MP4",
+                    "Lệnh GlassIsland · Xử lý nhanh video & âm thanh",
+                    "ffmpeg mp4 doi sang video nen gif mp3 convert",
+                    4,
+                    GlassQuickCommand::OpenTab(6),
+                ),
+                (
+                    "Scan & Dịch màn hình (OCR)",
+                    "Lệnh GlassIsland · Quét vùng & dịch tức thì",
+                    "scan dich ocr man hinh translate chup",
+                    9,
+                    GlassQuickCommand::OpenTab(3),
+                ),
+                (
+                    "Nhận diện bài hát (Shazam)",
+                    "Lệnh GlassIsland · Nghe & tìm tên bài hát đang phát",
+                    "shazam nhan dien nhac bai hat audio music",
+                    10,
+                    GlassQuickCommand::OpenTab(7),
+                ),
+                (
+                    "Gửi File qua LAN (QR)",
+                    "Lệnh GlassIsland · Chia sẻ tệp nhanh cùng mạng Wi-Fi",
+                    "lan qr gui file share chia se tep",
+                    7,
+                    GlassQuickCommand::OpenTab(4),
+                ),
+                (
+                    "Auto Click",
+                    "Lệnh GlassIsland · Tự động nhấp chuột theo tốc độ CPS",
+                    "auto click autoclick cps chuot",
+                    8,
+                    GlassQuickCommand::OpenTab(2),
+                ),
+                (
+                    "Điều khiển Media",
+                    "Lệnh GlassIsland · Phát nhạc, đổi bài & thiết bị âm thanh",
+                    "media nhac am thanh play pause spotify",
+                    5,
+                    GlassQuickCommand::OpenTab(1),
+                ),
+                (
+                    "Giám sát Hệ thống",
+                    "Lệnh GlassIsland · CPU, GPU, RAM, ổ đĩa & công suất",
+                    "he thong sysmon cpu gpu ram disk hieu nang",
+                    6,
+                    GlassQuickCommand::OpenTab(0),
+                ),
+                (
+                    "Quản lý Torrent",
+                    "Lệnh GlassIsland · Mở cửa sổ tải xuống Torrent",
+                    "torrent magnet aria2 tai xuong download",
+                    11,
+                    GlassQuickCommand::OpenTorrentManager,
+                ),
+                (
+                    "Kho Telegram Cloud (Vault)",
+                    "Lệnh GlassIsland · Duyệt & tải tệp lên Telegram",
+                    "telegram cloud vault tg kho tep",
+                    12,
+                    GlassQuickCommand::OpenTelegramCloud,
+                ),
+                (
+                    "Cài đặt GlassIsland",
+                    "Lệnh GlassIsland · Giao diện, Thanh Dock & Phím tắt",
+                    "cai dat settings glassisland dock theme",
+                    13,
+                    GlassQuickCommand::OpenSettings,
+                ),
+                (
+                    "Khóa màn hình (Win + L)",
+                    "Lệnh hệ thống · Khóa phiên Windows ngay lập tức",
+                    "khoa man hinh lock win l bao mat",
+                    14,
+                    GlassQuickCommand::LockScreen,
+                ),
+                (
+                    "Ngủ (Sleep)",
+                    "Lệnh hệ thống · Chuyển máy tính sang chế độ ngủ",
+                    "ngu sleep tam nghi power",
+                    15,
+                    GlassQuickCommand::SleepPc,
+                ),
+            ];
+            let glass_limit = if filter_mode == 3 { max_total } else { 7 };
+            for (name, desc, keywords, icon_kind, cmd) in glass_cmds {
+                if results.len() >= glass_limit {
                     break;
                 }
-                results.push(SpotlightItem {
-                    title: hit.name,
-                    subtitle: hit.full_path.clone(),
-                    badge: if hit.is_dir { "DIR".into() } else { "FILE".into() },
-                    kind: if hit.is_dir { 6 } else { 5 },
-                    reveal_path: Some(hit.full_path.clone()),
-                    action: SpotlightAction::OpenFile(hit.full_path),
-                });
+                let name_l = name.to_lowercase();
+                let desc_l = desc.to_lowercase();
+                let matched = if q_lower.is_empty() {
+                    true
+                } else {
+                    name_l.contains(&q_lower)
+                        || desc_l.contains(&q_lower)
+                        || keywords.contains(&q_lower)
+                        || q_lower
+                            .split_whitespace()
+                            .all(|t| name_l.contains(t) || keywords.contains(t))
+                };
+                if matched {
+                    results.push(SpotlightItem {
+                        title: (*name).into(),
+                        subtitle: (*desc).into(),
+                        badge: "LỆNH".into(),
+                        kind: 2,
+                        icon_kind: *icon_kind,
+                        reveal_path: None,
+                        action: SpotlightAction::GlassCommand(*cmd),
+                    });
+                }
+            }
+
+            // 6. Quick Windows System Commands (fill remaining slots)
+            let sys_cmds = [
+                ("Cài đặt Windows", "Hệ thống · Mở Windows Settings", "ms-settings:", 13),
+                ("Task Manager", "Hệ thống · Theo dõi CPU, RAM & tiến trình", "taskmgr", 6),
+                ("File Explorer", "Hệ thống · Duyệt tệp & thư mục trên máy", "explorer", 3),
+                ("PowerShell", "Hệ thống · Mở cửa sổ dòng lệnh PowerShell", "powershell", 16),
+                ("Command Prompt", "Hệ thống · Mở dòng lệnh cmd cổ điển", "cmd", 16),
+                ("Máy tính (Calculator)", "Hệ thống · Mở ứng dụng Calculator", "calc", 16),
+                ("Notepad", "Hệ thống · Mở trình soạn thảo văn bản", "notepad", 2),
+                ("Control Panel", "Hệ thống · Bảng điều khiển Windows", "control", 13),
+            ];
+            let sys_cap = if filter_mode == 3 { max_total } else { 7 };
+            for (name, desc, cmd, icon_kind) in sys_cmds {
+                if results.len() >= sys_cap {
+                    break;
+                }
+                let name_l = name.to_lowercase();
+                let desc_l = desc.to_lowercase();
+                if q_lower.is_empty()
+                    || name_l.contains(&q_lower)
+                    || desc_l.contains(&q_lower)
+                    || cmd.contains(&q_lower)
+                {
+                    results.push(SpotlightItem {
+                        title: name.into(),
+                        subtitle: desc.into(),
+                        badge: "SYS".into(),
+                        kind: 2,
+                        icon_kind,
+                        reveal_path: None,
+                        action: SpotlightAction::LaunchCommand(cmd.into()),
+                    });
+                }
             }
         }
 
-        // 5. Quick System Commands (fill remaining slots)
-        let sys_cmds = [
-            ("Windows Settings", "Open system settings", "ms-settings:"),
-            ("Task Manager", "Monitor CPU, RAM & processes", "taskmgr"),
-            ("File Explorer", "Browse local files & folders", "explorer"),
-            ("PowerShell", "Open Windows PowerShell terminal", "powershell"),
-            ("Command Prompt", "Open classic cmd terminal", "cmd"),
-            ("Calculator", "Open Windows Calculator", "calc"),
-            ("Notepad", "Open Windows Notepad", "notepad"),
-            ("Control Panel", "Open classic Control Panel", "control"),
-        ];
-        for (name, desc, cmd) in sys_cmds {
-            if results.len() >= 7 {
-                break;
-            }
-            let name_l = name.to_lowercase();
-            if q_lower.is_empty() || name_l.contains(&q_lower) || cmd.contains(&q_lower) {
-                results.push(SpotlightItem {
-                    title: name.into(),
-                    subtitle: desc.into(),
-                    badge: "SYS".into(),
-                    kind: 2,
-                    reveal_path: None,
-                    action: SpotlightAction::LaunchCommand(cmd.into()),
-                });
-            }
-        }
-
-        // 6. Web Search fallback
-        if !query.is_empty() {
+        // 7. Web Search fallback (All or Quick Commands when query non-empty)
+        if include_cmds && !query.is_empty() && results.len() < max_total {
             results.push(SpotlightItem {
-                title: format!("Search Google for \"{query}\""),
-                subtitle: "Open in default web browser".into(),
+                title: format!("Tìm Google cho \"{query}\""),
+                subtitle: "Tìm kiếm web · Mở bằng trình duyệt mặc định".into(),
                 badge: "WEB".into(),
                 kind: 4,
+                icon_kind: 1,
                 reveal_path: None,
                 action: SpotlightAction::WebSearch(query.to_string()),
             });
         }
 
-        results.truncate(8);
+        results.truncate(max_total);
         (results, file_search_ms)
     }
 
@@ -367,9 +575,78 @@ impl SpotlightEngine {
                 cmd.creation_flags(CREATE_NO_WINDOW);
                 let _ = cmd.spawn();
             }
-            SpotlightAction::CalcResult => {}
+            SpotlightAction::GlassCommand(GlassQuickCommand::LockScreen) => {
+                platform::lock_workstation_native();
+            }
+            SpotlightAction::GlassCommand(GlassQuickCommand::SleepPc) => {
+                platform::sleep_pc_native();
+            }
+            SpotlightAction::GlassCommand(_) | SpotlightAction::CalcResult => {}
         }
     }
+}
+
+fn is_browser_name(lower: &str) -> bool {
+    const BROWSERS: &[&str] = &[
+        "brave", "chrome", "edge", "firefox", "opera", "vivaldi", "arc", "zen", "coccoc",
+        "waterfox", "librewolf", "tor browser",
+    ];
+    BROWSERS.iter().any(|b| lower.contains(b))
+}
+
+fn parent_dir_label(path: &str) -> String {
+    Path::new(path)
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| path.to_string())
+}
+
+fn format_path_subtitle(full_path: &str, is_dir: bool) -> String {
+    let parent = parent_dir_label(full_path);
+    if is_dir {
+        return format!("Thư mục · {parent}");
+    }
+    let ext = Path::new(full_path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let kind_label = match ext.as_str() {
+        "html" | "htm" | "pdf" | "doc" | "docx" | "txt" | "md" | "xls" | "xlsx" | "ppt"
+        | "pptx" | "csv" | "json" | "xml" | "rtf" => "Tài liệu",
+        "mp4" | "mkv" | "mov" | "webm" | "avi" | "wmv" => "Video",
+        "mp3" | "wav" | "flac" | "m4a" | "ogg" | "aac" => "Âm thanh",
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "bmp" | "ico" => "Hình ảnh",
+        "zip" | "rar" | "7z" | "tar" | "gz" => "Tệp nén",
+        _ => "Tệp",
+    };
+    format!("{kind_label} · {parent}")
+}
+
+fn quick_user_folders() -> Vec<(String, String)> {
+    let Ok(profile) = std::env::var("USERPROFILE") else {
+        return Vec::new();
+    };
+    let candidates = [
+        ("Desktop", "Desktop"),
+        ("Documents", "Documents"),
+        ("Downloads", "Downloads"),
+        ("Pictures", "Pictures"),
+        ("Videos", "Videos"),
+        ("Music", "Music"),
+    ];
+    candidates
+        .into_iter()
+        .filter_map(|(label, sub)| {
+            let p = PathBuf::from(&profile).join(sub);
+            if p.exists() {
+                Some((label.to_string(), p.to_string_lossy().to_string()))
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 fn make_installed_app(name: String, target: AppLaunchTarget) -> InstalledApp {
@@ -543,7 +820,8 @@ fn format_number(v: f64) -> String {
 }
 
 pub fn evaluate_math_expr(input: &str) -> Option<f64> {
-    let bytes: Vec<u8> = input
+    let trimmed = input.trim().strip_prefix('=').unwrap_or(input);
+    let bytes: Vec<u8> = trimmed
         .bytes()
         .filter(|b| !b.is_ascii_whitespace())
         .collect();
@@ -649,10 +927,28 @@ mod tests {
     #[test]
     fn evaluates_spotlight_math() {
         assert_eq!(evaluate_math_expr("24 * 12"), Some(288.0));
+        assert_eq!(evaluate_math_expr("= 25 * 4"), Some(100.0));
         assert_eq!(evaluate_math_expr("(150 + 50) / 4"), Some(50.0));
         assert_eq!(evaluate_math_expr("10 - 3 * 2"), Some(4.0));
         assert_eq!(evaluate_math_expr("chrome"), None);
         assert_eq!(evaluate_math_expr("2026"), None);
+    }
+
+    #[test]
+    fn search_filtered_matches_glass_commands_and_categories() {
+        let engine = SpotlightEngine::new();
+        let (cmds, _) = engine.search_filtered("mp4", &[], 3);
+        assert!(cmds
+            .iter()
+            .any(|h| h.title == "FFmpeg: Đổi sang MP4" && h.icon_kind == 4));
+        assert!(cmds.iter().all(|h| h.kind == 2 || h.kind == 3 || h.kind == 4));
+
+        assert!(is_browser_name("brave browser"));
+        assert!(!is_browser_name("notepad"));
+        assert_eq!(
+            format_path_subtitle(r"C:\Users\Kiet\Documents\brave_bookmarks_2026.html", false),
+            r"Tài liệu · C:\Users\Kiet\Documents"
+        );
     }
 
     #[test]

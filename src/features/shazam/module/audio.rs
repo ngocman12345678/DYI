@@ -53,6 +53,88 @@ pub enum CaptureAction {
     Discard,
 }
 
+/// Return default friendly names `(loopback_output_label, mic_input_label)` via native WASAPI.
+pub fn default_device_labels() -> (String, String) {
+    #[cfg(windows)]
+    {
+        let snap = crate::features::devices::module::audio::query_audio_snapshot();
+        let out_name = snap
+            .outputs
+            .iter()
+            .find(|d| d.is_default)
+            .or_else(|| snap.outputs.first())
+            .map(|d| format!("{} (WASAPI Loopback)", d.name))
+            .unwrap_or_else(|| "Loa máy tính (WASAPI Loopback)".to_string());
+        let in_name = snap
+            .inputs
+            .iter()
+            .find(|d| d.is_default)
+            .or_else(|| snap.inputs.first())
+            .map(|d| d.name.clone())
+            .unwrap_or_else(|| "Microphone (Mặc định)".to_string());
+        (out_name, in_name)
+    }
+    #[cfg(not(windows))]
+    {
+        (
+            "Loa máy tính (WASAPI Loopback)".to_string(),
+            "Microphone (Mặc định)".to_string(),
+        )
+    }
+}
+
+/// Instant non-blocking peak meter probe (`0.0..=1.0`, `dBFS`) on the selected default endpoint.
+#[cfg(windows)]
+pub fn probe_endpoint_peak(source: AudioSource) -> Option<(f32, f32)> {
+    use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+    use windows::Win32::Media::Audio::{
+        eCapture, eCommunications, eConsole, eMultimedia, eRender, IMMDeviceEnumerator,
+        MMDeviceEnumerator,
+    };
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+    };
+
+    unsafe {
+        let com_init = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+        let res = (|| -> Option<(f32, f32)> {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            let flow = match source {
+                AudioSource::SystemLoopback => eRender,
+                AudioSource::Microphone => eCapture,
+            };
+            let device = enumerator
+                .GetDefaultAudioEndpoint(flow, eMultimedia)
+                .or_else(|_| enumerator.GetDefaultAudioEndpoint(flow, eConsole))
+                .or_else(|err| match source {
+                    AudioSource::Microphone => {
+                        enumerator.GetDefaultAudioEndpoint(flow, eCommunications)
+                    }
+                    AudioSource::SystemLoopback => Err(err),
+                })
+                .ok()?;
+            let meter: IAudioMeterInformation = device.Activate(CLSCTX_ALL, None).ok()?;
+            let peak = meter.GetPeakValue().ok()?.clamp(0.0, 1.0);
+            let db = if peak > 0.0005 {
+                (20.0 * peak.log10()).clamp(-60.0, 0.0)
+            } else {
+                -60.0
+            };
+            Some((peak, db))
+        })();
+        if com_init {
+            CoUninitialize();
+        }
+        res
+    }
+}
+
+#[cfg(not(windows))]
+pub fn probe_endpoint_peak(_source: AudioSource) -> Option<(f32, f32)> {
+    None
+}
+
 #[cfg(windows)]
 pub fn stream_capture_audio<P, C>(
     source: AudioSource,
@@ -62,7 +144,7 @@ pub fn stream_capture_audio<P, C>(
     mut on_checkpoint: C,
 ) -> Result<StreamSnapshot, String>
 where
-    P: FnMut(f32, f32, [f32; 4]),
+    P: FnMut(f32, f32, f32, [f32; 6]),
     C: FnMut(f32, &[f32], u32, f32) -> CaptureAction,
 {
     use windows::Win32::Media::Audio::{
@@ -179,10 +261,12 @@ where
             let mut avg_rms: f32 = 0.0;
             let mut slow_ref: f32 = 0.08;
             let fs = src_rate as f32;
-            let a1 = 1.0 - (-std::f32::consts::TAU * 220.0 / fs).exp();
-            let a2 = 1.0 - (-std::f32::consts::TAU * 800.0 / fs).exp();
-            let a3 = 1.0 - (-std::f32::consts::TAU * 2800.0 / fs).exp();
-            let (mut lp1, mut lp2, mut lp3) = (0.0_f32, 0.0_f32, 0.0_f32);
+            let a1 = 1.0 - (-std::f32::consts::TAU * 160.0 / fs).exp();
+            let a2 = 1.0 - (-std::f32::consts::TAU * 420.0 / fs).exp();
+            let a3 = 1.0 - (-std::f32::consts::TAU * 1000.0 / fs).exp();
+            let a4 = 1.0 - (-std::f32::consts::TAU * 2400.0 / fs).exp();
+            let a5 = 1.0 - (-std::f32::consts::TAU * 5200.0 / fs).exp();
+            let (mut lp1, mut lp2, mut lp3, mut lp4, mut lp5) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
 
             while start.elapsed() < target_dur {
                 if cancel.load(Ordering::Relaxed) {
@@ -289,12 +373,17 @@ where
                 if rms > peak_rms {
                     peak_rms = rms;
                 }
-                // Dynamic loudness + 4-band crossover (preserves quiet vs loud contrast;
+                // Dynamic loudness + 6-band crossover (preserves quiet vs loud contrast;
                 // strict noise gate < 0.0025 => 0.0 so orb & bars sit completely still on silence)
+                let db_val = if rms > 0.0005 {
+                    (20.0 * rms.log10()).clamp(-60.0, 0.0)
+                } else {
+                    -60.0
+                };
                 let (level, bands) = if rms < 0.0025 || chunk_count == 0 {
                     avg_rms *= 0.85;
                     slow_ref = (slow_ref * 0.992).max(0.05);
-                    (0.0, [0.0; 4])
+                    (0.0, [0.0; 6])
                 } else {
                     avg_rms = if avg_rms < 0.001 {
                         rms
@@ -311,38 +400,38 @@ where
                     let beat_punch = (((rms - avg_rms).max(0.0) / denom) * 1.65).clamp(0.0, 0.42);
                     let lvl = (base + beat_punch).clamp(0.05, 1.0);
 
-                    let (mut e0, mut e1, mut e2, mut e3) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+                    let mut e = [0.0_f64; 6];
                     let slice = &mono_src[chunk_start..];
                     for &x in slice {
                         lp1 += a1 * (x - lp1);
                         lp2 += a2 * (x - lp2);
                         lp3 += a3 * (x - lp3);
-                        let b0 = lp1 as f64;
-                        let b1 = (lp2 - lp1) as f64;
-                        let b2 = (lp3 - lp2) as f64;
-                        let b3 = (x - lp3) as f64;
-                        e0 += b0 * b0;
-                        e1 += b1 * b1;
-                        e2 += b2 * b2;
-                        e3 += b3 * b3;
+                        lp4 += a4 * (x - lp4);
+                        lp5 += a5 * (x - lp5);
+                        let b = [
+                            lp1 as f64,
+                            (lp2 - lp1) as f64,
+                            (lp3 - lp2) as f64,
+                            (lp4 - lp3) as f64,
+                            (lp5 - lp4) as f64,
+                            (x - lp5) as f64,
+                        ];
+                        for k in 0..6 {
+                            e[k] += b[k] * b[k];
+                        }
                     }
                     let inv_n = 1.0 / (slice.len().max(1) as f64);
-                    let weights = [1.15_f32, 1.45, 1.95, 2.85];
-                    let raw = [
-                        (e0 * inv_n).sqrt() as f32,
-                        (e1 * inv_n).sqrt() as f32,
-                        (e2 * inv_n).sqrt() as f32,
-                        (e3 * inv_n).sqrt() as f32,
-                    ];
-                    let mut out_b = [0.0_f32; 4];
-                    for i in 0..4 {
-                        let norm = ((raw[i] * weights[i]) / denom).clamp(0.0, 1.0);
+                    let weights = [1.15_f32, 1.35, 1.65, 2.05, 2.55, 3.1];
+                    let mut out_b = [0.0_f32; 6];
+                    for i in 0..6 {
+                        let raw_i = (e[i] * inv_n).sqrt() as f32;
+                        let norm = ((raw_i * weights[i]) / denom).clamp(0.0, 1.0);
                         out_b[i] = norm.powf(1.05).clamp(0.0, 1.0);
                     }
                     (lvl, out_b)
                 };
                 let elapsed_sec = start.elapsed().as_secs_f32();
-                on_progress(elapsed_sec, level, bands);
+                on_progress(elapsed_sec, level, db_val, bands);
 
                 match on_checkpoint(elapsed_sec, &mono_src, src_rate, peak_rms) {
                     CaptureAction::Continue => {}
@@ -388,7 +477,7 @@ pub fn stream_capture_audio<P, C>(
     _on_checkpoint: C,
 ) -> Result<StreamSnapshot, String>
 where
-    P: FnMut(f32, f32, [f32; 4]),
+    P: FnMut(f32, f32, f32, [f32; 6]),
     C: FnMut(f32, &[f32], u32, f32) -> CaptureAction,
 {
     Err("Audio capture is only supported on Windows".to_string())
@@ -543,7 +632,7 @@ mod tests {
             AudioSource::SystemLoopback,
             7_000,
             &cancel,
-            |_, _, _| {},
+            |_, _, _, _| {},
             |_, _, _, _| CaptureAction::Continue,
         )
         .expect("WASAPI loopback init failed");

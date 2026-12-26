@@ -6,7 +6,9 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use crate::core::platform::{self, TaskbarApp};
 use crate::{SpotlightResultModel, SpotlightWindow, WIN_SPOTLIGHT};
 
-use super::module::spotlight::{SpotlightAction, SpotlightEngine, SpotlightItem};
+use super::module::spotlight::{
+    GlassQuickCommand, SpotlightAction, SpotlightEngine, SpotlightItem,
+};
 
 pub struct SpotlightBridge {
     engine: Rc<SpotlightEngine>,
@@ -18,7 +20,11 @@ pub struct SpotlightBridge {
 }
 
 impl SpotlightBridge {
-    pub fn init(spot_ui: &SpotlightWindow, hide_dock_menu: Rc<dyn Fn()>) -> (Self, Rc<dyn Fn()>) {
+    pub fn init(
+        spot_ui: &SpotlightWindow,
+        hide_dock_menu: Rc<dyn Fn()>,
+        on_glass_command: Rc<dyn Fn(GlassQuickCommand)>,
+    ) -> (Self, Rc<dyn Fn()>) {
         let engine = Rc::new(SpotlightEngine::new());
         let results: Rc<RefCell<Vec<SpotlightItem>>> = Rc::new(RefCell::new(Vec::new()));
         let cached_live: Rc<RefCell<Vec<TaskbarApp>>> = Rc::new(RefCell::new(Vec::new()));
@@ -34,11 +40,12 @@ impl SpotlightBridge {
                 if next {
                     engine.ensure_initialized();
                     let live = platform::list_native_taskbar_windows();
-                    let (items, ms) = engine.search("", &live);
+                    let (items, ms) = engine.search_filtered("", &live, 0);
                     *cached_live.borrow_mut() = live;
                     *results.borrow_mut() = items.clone();
                     if let Some(s) = spot_weak.upgrade() {
                         s.set_query("".into());
+                        s.set_filter_mode(0);
                         s.set_selected_index(0);
                         s.set_is_indexing(engine.is_indexing());
                         s.set_status_text(engine.index_status_text(ms).into());
@@ -65,7 +72,8 @@ impl SpotlightBridge {
             let cached_live = cached_live.clone();
             spot_ui.on_query_changed(move |q| {
                 let live = cached_live.borrow();
-                let (items, ms) = engine.search(&q, &live);
+                let mode = spot_weak.upgrade().map(|s| s.get_filter_mode()).unwrap_or(0);
+                let (items, ms) = engine.search_filtered(&q, &live, mode);
                 *results.borrow_mut() = items.clone();
                 if let Some(s) = spot_weak.upgrade() {
                     s.set_is_indexing(engine.is_indexing());
@@ -75,8 +83,25 @@ impl SpotlightBridge {
             });
         }
         {
+            let spot_weak = spot_ui.as_weak();
+            let engine = engine.clone();
             let results = results.clone();
             let cached_live = cached_live.clone();
+            spot_ui.on_filter_changed(move |mode| {
+                let Some(s) = spot_weak.upgrade() else { return };
+                let q = s.get_query().to_string();
+                let live = cached_live.borrow();
+                let (items, ms) = engine.search_filtered(&q, &live, mode);
+                *results.borrow_mut() = items.clone();
+                s.set_is_indexing(engine.is_indexing());
+                s.set_status_text(engine.index_status_text(ms).into());
+                Self::apply_results(&s, &items);
+            });
+        }
+        {
+            let results = results.clone();
+            let cached_live = cached_live.clone();
+            let glass_cmd = on_glass_command.clone();
             spot_ui.on_activate_index(move |idx| {
                 let action = results
                     .borrow()
@@ -87,7 +112,10 @@ impl SpotlightBridge {
                         cached_live.borrow_mut().clear();
                         platform::set_window_visible_for(WIN_SPOTLIGHT, false);
                     }
-                    SpotlightEngine::execute(&act);
+                    match act {
+                        SpotlightAction::GlassCommand(cmd) => glass_cmd(cmd),
+                        other => SpotlightEngine::execute(&other),
+                    }
                 }
             });
         }
@@ -142,7 +170,9 @@ impl SpotlightBridge {
             *self.last_rev.borrow_mut() = rev;
             let q = spot_ui.get_query().to_string();
             let live = self.cached_live.borrow();
-            let (items, ms) = self.engine.search(&q, &live);
+            let (items, ms) = self
+                .engine
+                .search_filtered(&q, &live, spot_ui.get_filter_mode());
             *self.results.borrow_mut() = items.clone();
             Self::apply_results(spot_ui, &items);
             let status = self.engine.index_status_text(ms);
@@ -171,6 +201,7 @@ impl SpotlightBridge {
                 subtitle: it.subtitle.clone().into(),
                 badge: it.badge.clone().into(),
                 kind: it.kind,
+                icon_kind: it.icon_kind,
                 can_reveal: it.reveal_path.is_some(),
             })
             .collect();

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use ort::{
     environment::Environment,
-    ep::{CPU, DirectML},
+    ep::CPU,
     session::{builder::GraphOptimizationLevel, Session},
     value::Tensor,
 };
@@ -15,14 +15,12 @@ const MAX_DECODE_TOKENS: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecutionBackend {
-    DirectMl,
     Cpu,
 }
 
 impl ExecutionBackend {
     pub fn label(self) -> &'static str {
         match self {
-            Self::DirectMl => "Offline · DML",
             Self::Cpu => "Offline · CPU",
         }
     }
@@ -69,15 +67,16 @@ fn has_model_files(dir: &Path) -> bool {
 }
 
 fn resolve_onnx_pair(dir: &Path) -> Result<(PathBuf, PathBuf), String> {
-    let enc_fp16 = dir.join("encoder_model_fp16.onnx");
-    let dec_fp16 = dir.join("decoder_model_fp16.onnx");
-    if enc_fp16.exists() && dec_fp16.exists() {
-        return Ok((enc_fp16, dec_fp16));
-    }
+    // Prefer FP32 on CPU for optimal speed and stability; fall back to FP16 if only FP16 exists.
     let enc = dir.join("encoder_model.onnx");
     let dec = dir.join("decoder_model.onnx");
     if enc.exists() && dec.exists() {
         return Ok((enc, dec));
+    }
+    let enc_fp16 = dir.join("encoder_model_fp16.onnx");
+    let dec_fp16 = dir.join("decoder_model_fp16.onnx");
+    if enc_fp16.exists() && dec_fp16.exists() {
+        return Ok((enc_fp16, dec_fp16));
     }
     Err(format!("ONNX model files not found in {}", dir.display()))
 }
@@ -85,26 +84,22 @@ fn resolve_onnx_pair(dir: &Path) -> Result<(PathBuf, PathBuf), String> {
 fn build_session(
     env: &Environment,
     path: &Path,
-    try_dml: bool,
 ) -> Result<(Session, ExecutionBackend), String> {
-    if try_dml {
-        if let Ok(builder) = Session::builder(env) {
-            if let Ok(builder) = builder.with_optimization_level(GraphOptimizationLevel::Level3) {
-                if let Ok(mut builder) =
-                    builder.with_execution_providers([DirectML::default().build()])
-                {
-                    if let Ok(session) = builder.commit_from_file(path) {
-                        return Ok((session, ExecutionBackend::DirectMl));
-                    }
-                }
-            }
-        }
-    }
+    // Tune intra-op threads to physical core count (clamped 2..=6) and inter-op=1
+    // to eliminate ORT thread-pool contention on batch=1 Transformer decoding.
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    let intra = (cores / 2).clamp(2, 6);
 
     let session = Session::builder(env)
         .map_err(|e| format!("ORT session builder error: {e}"))?
         .with_optimization_level(GraphOptimizationLevel::Level3)
         .map_err(|e| format!("ORT optimization error: {e}"))?
+        .with_intra_threads(intra)
+        .map_err(|e| format!("ORT intra threads error: {e}"))?
+        .with_inter_threads(1)
+        .map_err(|e| format!("ORT inter threads error: {e}"))?
         .with_execution_providers([CPU::default().build()])
         .map_err(|e| format!("ORT CPU provider error: {e}"))?
         .commit_from_file(path)
@@ -128,17 +123,8 @@ impl MarianSession {
     fn load(env: &Environment, lang: TargetLang, dir: &Path) -> Result<Self, String> {
         let (enc_path, dec_path) = resolve_onnx_pair(dir)?;
         let tokenizer = SentencePieceTokenizer::from_model_dir(dir)?;
-        let (encoder, enc_backend) = build_session(env, &enc_path, true)?;
-        let (decoder, dec_backend) =
-            build_session(env, &dec_path, enc_backend == ExecutionBackend::DirectMl)?;
-
-        let backend = if enc_backend == ExecutionBackend::DirectMl
-            && dec_backend == ExecutionBackend::DirectMl
-        {
-            ExecutionBackend::DirectMl
-        } else {
-            ExecutionBackend::Cpu
-        };
+        let (encoder, _) = build_session(env, &enc_path)?;
+        let (decoder, backend) = build_session(env, &dec_path)?;
 
         let find_input = |session: &Session, needles: &[&str], fallback: &str| -> String {
             for input in session.inputs() {
@@ -230,9 +216,15 @@ impl MarianSession {
             return Err(format!("Unexpected encoder hidden shape: {hidden_shape:?}"));
         }
 
-        let max_steps = (src_len * 3 + 32).min(MAX_DECODE_TOKENS);
+        let max_steps = (src_len * 2 + 24).min(128).min(MAX_DECODE_TOKENS);
         let mut output_tokens: Vec<i64> = Vec::with_capacity(max_steps + 1);
         output_tokens.push(self.tokenizer.pad_token_id);
+
+        // Allocate encoder hidden & mask tensors ONCE outside the decode loop.
+        let enc_hidden_tensor = Tensor::from_array((hidden_shape.clone(), hidden_data))
+            .map_err(|e| format!("Decoder hidden tensor error: {e}"))?;
+        let enc_mask_tensor = Tensor::from_array(([1usize, hidden_shape[1]], attention_mask))
+            .map_err(|e| format!("Decoder mask tensor error: {e}"))?;
 
         let mut last_token = -1i64;
         let mut repeat_run = 0usize;
@@ -242,26 +234,20 @@ impl MarianSession {
             let dec_ids_tensor =
                 Tensor::from_array(([1usize, dec_len], output_tokens.clone()))
                     .map_err(|e| format!("Decoder input_ids tensor error: {e}"))?;
-            let enc_hidden_tensor =
-                Tensor::from_array((hidden_shape.clone(), hidden_data.clone()))
-                    .map_err(|e| format!("Decoder hidden tensor error: {e}"))?;
-            let enc_mask_tensor =
-                Tensor::from_array(([1usize, hidden_shape[1]], attention_mask.clone()))
-                    .map_err(|e| format!("Decoder mask tensor error: {e}"))?;
 
             let next_token = {
                 let inputs = vec![
                     (
                         self.dec_input_ids_name.as_str(),
-                        dec_ids_tensor.into_dyn(),
+                        dec_ids_tensor.view().into_dyn(),
                     ),
                     (
                         self.dec_enc_hidden_name.as_str(),
-                        enc_hidden_tensor.into_dyn(),
+                        enc_hidden_tensor.view().into_dyn(),
                     ),
                     (
                         self.dec_enc_mask_name.as_str(),
-                        enc_mask_tensor.into_dyn(),
+                        enc_mask_tensor.view().into_dyn(),
                     ),
                 ];
                 let outputs = self
@@ -303,7 +289,7 @@ impl MarianSession {
             }
             if next_token == last_token {
                 repeat_run += 1;
-                if repeat_run >= 6 {
+                if repeat_run >= 3 {
                     break;
                 }
             } else {

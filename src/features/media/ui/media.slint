@@ -1,6 +1,5 @@
 import { Icons } from "shared/icons.slint";
 import { Theme } from "shared/theme.slint";
-import { SoundWave } from "shared/components.slint";
 
 export global MediaState {
     in property <bool> has-session: false;
@@ -8,14 +7,17 @@ export global MediaState {
     in property <bool> can-prev: false;
     in property <bool> can-next: false;
     in property <bool> skip-failed: false;
+    in property <string> source-app: "";
     in property <string> title: "";
     in property <string> artist: "";
     in property <image> cover;
     in property <bool> has-cover: false;
-    in property <color> accent: #e2e8f0;
+    in property <color> accent: #ffffff;
     in property <float> progress: 0.0;
     in property <string> pos-text: "0:00";
     in property <string> dur-text: "0:00";
+    in-out property <int> volume-pct: 50;
+    in-out property <bool> volume-muted: false;
 
     in property <float> wave-0: 0.22;
     in property <float> wave-1: 0.22;
@@ -26,101 +28,290 @@ export global MediaState {
     callback play-pause();
     callback next();
     callback seek(float);
+    callback set-volume(float);
+    callback toggle-mute();
+    callback open-devices();
 }
 
-export component MediaCollapsed inherits HorizontalLayout {
+// 6-bar Monochrome Pill Visualizer matching 01 · Media (pp5CQ)
+component MediaWave inherits HorizontalLayout {
+    in property <color> bar-color: Theme.text-primary;
+    in property <length> max-h: 16px;
+    in property <length> bar-w: 3px;
+    in property <float> w0: 0.30;
+    in property <float> w1: 0.72;
+    in property <float> w2: 0.52;
+    in property <float> w3: 0.88;
+
+    property <float> b4: clamp((root.w1 + root.w2) * 0.52, 0.18, 1.0);
+    property <float> b5: clamp((root.w0 + root.w3) * 0.56, 0.18, 1.0);
+
+    spacing: 2px;
+    alignment: center;
+
+    Rectangle {
+        width: root.bar-w;
+        height: max(3px, root.max-h * clamp(root.w0, 0.18, 1.0));
+        y: (parent.height - self.height) * 0.5;
+        border-radius: root.bar-w * 0.5;
+        background: root.bar-color;
+    }
+    Rectangle {
+        width: root.bar-w;
+        height: max(3px, root.max-h * clamp(root.w1, 0.18, 1.0));
+        y: (parent.height - self.height) * 0.5;
+        border-radius: root.bar-w * 0.5;
+        background: root.bar-color;
+    }
+    Rectangle {
+        width: root.bar-w;
+        height: max(3px, root.max-h * clamp(root.w2, 0.18, 1.0));
+        y: (parent.height - self.height) * 0.5;
+        border-radius: root.bar-w * 0.5;
+        background: root.bar-color;
+    }
+    Rectangle {
+        width: root.bar-w;
+        height: max(3px, root.max-h * clamp(root.w3, 0.18, 1.0));
+        y: (parent.height - self.height) * 0.5;
+        border-radius: root.bar-w * 0.5;
+        background: root.bar-color;
+    }
+    Rectangle {
+        width: root.bar-w;
+        height: max(3px, root.max-h * root.b4);
+        y: (parent.height - self.height) * 0.5;
+        border-radius: root.bar-w * 0.5;
+        background: root.bar-color;
+    }
+    Rectangle {
+        width: root.bar-w;
+        height: max(3px, root.max-h * root.b5);
+        y: (parent.height - self.height) * 0.5;
+        border-radius: root.bar-w * 0.5;
+        background: root.bar-color;
+    }
+}
+
+export component MediaCollapsed inherits Rectangle {
     in property <float> split-left: 0.0;
     in property <float> split-right: 0.0;
+    background: transparent;
 
-    spacing: 8px;
-
-    if root.split-left < 0.4: Rectangle {
-        width: 22px;
-        height: 22px;
-        y: (parent.height - self.height) * 0.5;
-        border-radius: 6px;
-        background: #171a24;
-        border-width: 1px;
-        border-color: #ffffff18;
-        clip: true;
-
-        if MediaState.has-cover: Image {
-            width: 100%; height: 100%;
-            source: MediaState.cover;
-            image-fit: cover;
-        }
-        if !MediaState.has-cover: Image { source: Icons.music; colorize: MediaState.accent; width: 12px; height: 12px; image-fit: contain; }
-    }
-
-    Text {
-        min-width: 0px;
-        horizontal-stretch: 1;
-        text: MediaState.has-session
-            ? (MediaState.title != "" ? MediaState.title : "Playing Media")
-            : "No Media Playing";
-        color: MediaState.has-session ? #f8fafc : #94a3b8;
-        font-size: 12.5px;
-        font-weight: 650;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-
-    if root.split-right < 0.4: SoundWave {
-        width: 24px;
+    // Empty State (Collapsed) — matches pp5CQ Empty variant
+    if !MediaState.has-session: HorizontalLayout {
+        width: 100%;
         height: 100%;
-        bar-color: MediaState.playing ? MediaState.accent : #475569;
-        max-h: 16px;
-        bar-w: 2.8px;
-        w0: MediaState.wave-0;
-        w1: MediaState.wave-1;
-        w2: MediaState.wave-2;
-        w3: MediaState.wave-3;
+        spacing: 8px;
+        alignment: space-between;
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            spacing: 8px;
+
+            Image {
+                width: 16.5px;
+                height: 16.5px;
+                y: (parent.height - self.height) * 0.5;
+                source: Icons.music;
+                colorize: Theme.text-secondary;
+                image-fit: contain;
+            }
+
+            Text {
+                min-width: 0px;
+                horizontal-stretch: 1;
+                text: "Chưa có media đang phát";
+                color: Theme.text-primary;
+                font-size: 11.5px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        if root.split-right < 0.4: Rectangle {
+            width: 44px;
+            height: 20px;
+            y: (parent.height - self.height) * 0.5;
+            border-radius: 10px;
+            background: Theme.chip-bg;
+            border-width: 1px;
+            border-color: Theme.card-border;
+
+            Text {
+                text: "Trống";
+                color: Theme.text-secondary;
+                font-size: 10px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // Active State (Collapsed) — Circular Album Art · Title · Artist · 6-bar Visualizer
+    if MediaState.has-session: HorizontalLayout {
+        width: 100%;
+        height: 100%;
+        spacing: 10px;
+
+        if root.split-left < 0.4: Rectangle {
+            width: 26px;
+            height: 26px;
+            y: (parent.height - self.height) * 0.5;
+            border-radius: 13px;
+            background: @linear-gradient(135deg, #27272a 0%, #141417 100%);
+            border-width: 1px;
+            border-color: #ffffff24;
+            clip: true;
+
+            if MediaState.has-cover: Image {
+                width: 100%;
+                height: 100%;
+                source: MediaState.cover;
+                image-fit: cover;
+            }
+            if !MediaState.has-cover: Image {
+                source: Icons.music;
+                colorize: Theme.text-primary;
+                width: 14px;
+                height: 14px;
+                image-fit: contain;
+            }
+        }
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            spacing: 5px;
+
+            Text {
+                min-width: 0px;
+                text: MediaState.title != "" ? MediaState.title : "Đang phát media";
+                color: Theme.text-primary;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            if MediaState.artist != "": Text {
+                min-width: 0px;
+                horizontal-stretch: 1;
+                text: "· " + MediaState.artist;
+                color: Theme.text-secondary;
+                font-size: 12px;
+                font-weight: 400;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        if root.split-right < 0.4: MediaWave {
+            width: 28px;
+            height: 100%;
+            bar-color: MediaState.playing ? Theme.text-primary : Theme.text-subtle;
+            max-h: 15px;
+            bar-w: 2.8px;
+            w0: MediaState.wave-0;
+            w1: MediaState.wave-1;
+            w2: MediaState.wave-2;
+            w3: MediaState.wave-3;
+        }
     }
 }
 
 export component MediaExpanded inherits Rectangle {
-    in property <length> card-radius: 11px;
+    in property <length> card-radius: 14px;
     background: transparent;
     min-width: 0px;
     clip: true;
 
+    // Empty State (Expanded) — matches pp5CQ Empty variant
     if !MediaState.has-session: VerticalLayout {
         width: 100%;
         height: 100%;
         alignment: center;
-        spacing: 5px;
+        spacing: 8px;
 
-        Image { source: Icons.music; colorize: #475569; width: 22px; height: 22px; image-fit: contain; }
-        Text { text: "No Media Playing"; color: #cbd5e1; font-size: 13px; font-weight: 650; horizontal-alignment: center; }
-        Text { text: "Play music or video on Spotify, YouTube, or any app"; color: #64748b; font-size: 11px; horizontal-alignment: center; overflow: elide; }
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 42px;
+                height: 42px;
+                border-radius: 21px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+
+                Image {
+                    source: Icons.music;
+                    colorize: Theme.text-muted;
+                    width: 24px;
+                    height: 24px;
+                    image-fit: contain;
+                }
+            }
+        }
+
+        Text {
+            text: "Chưa có trình phát nào hoạt động";
+            color: Theme.text-primary;
+            font-size: 14px;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+
+        Text {
+            text: "Mở Spotify, YouTube hoặc trình phát nhạc để điều khiển tại đây";
+            color: Theme.text-muted;
+            font-size: 11px;
+            font-weight: 400;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
     }
 
+    // Active State (Expanded) — matches pp5CQ Monochrome Expanded variant
     if MediaState.has-session: VerticalLayout {
         width: 100%;
         height: 100%;
-        spacing: 6px;
+        spacing: 8px;
 
+        // 1. Track Info Row
         HorizontalLayout {
-            height: 52px;
-            spacing: 10px;
+            height: 58px;
+            spacing: 12px;
 
+            // Album Art (56×56 rounded)
             Rectangle {
-                width: 50px; height: 50px; y: 1px;
+                width: 56px;
+                height: 56px;
+                y: 1px;
                 border-radius: root.card-radius;
-                background: Theme.icon-box-bg;
+                background: @linear-gradient(135deg, #27272a 0%, #141417 100%);
                 border-width: 1px;
-                border-color: Theme.btn-border;
+                border-color: #ffffff24;
                 clip: true;
 
                 if MediaState.has-cover: Image {
-                    width: 100%; height: 100%;
+                    width: 100%;
+                    height: 100%;
                     source: MediaState.cover;
                     image-fit: cover;
                 }
-                if !MediaState.has-cover: Image { source: Icons.music; colorize: MediaState.accent; width: 22px; height: 22px; image-fit: contain; }
+                if !MediaState.has-cover: Image {
+                    source: Icons.music;
+                    colorize: Theme.text-primary;
+                    width: 28px;
+                    height: 28px;
+                    image-fit: contain;
+                }
             }
 
-            // Clipped zero-min-width container ensures long titles NEVER expand DYI/header width
+            // Track Metadata
             Rectangle {
                 horizontal-stretch: 1;
                 min-width: 0px;
@@ -133,60 +324,103 @@ export component MediaExpanded inherits Rectangle {
                     alignment: center;
                     spacing: 2px;
 
-                    Text {
-                        min-width: 0px;
-                        text: MediaState.title != "" ? MediaState.title : "Unknown Track";
-                        color: #f8fafc; font-size: 14px; font-weight: 700; overflow: elide;
+                    // Source Status Row: ● ĐANG PHÁT · SPOTIFY
+                    HorizontalLayout {
+                        height: 14px;
+                        spacing: 6px;
+
+                        Rectangle {
+                            width: 5px;
+                            height: 5px;
+                            y: (parent.height - self.height) * 0.5;
+                            border-radius: 2.5px;
+                            background: MediaState.playing ? Theme.text-primary : Theme.text-muted;
+                        }
+
+                        Text {
+                            min-width: 0px;
+                            horizontal-stretch: 1;
+                            text: (MediaState.playing ? "ĐANG PHÁT" : "TẠM DỪNG")
+                                + (MediaState.source-app != "" ? (" · " + MediaState.source-app) : "");
+                            color: Theme.text-secondary;
+                            font-size: 10px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
                     }
+
                     Text {
                         min-width: 0px;
-                        text: MediaState.skip-failed ? "Player declined track change"
-                            : (prev-ta.has-hover && !MediaState.can-prev) ? "Previous track unavailable"
-                            : (next-ta.has-hover && !MediaState.can-next) ? "Next track unavailable"
-                            : MediaState.artist != "" ? MediaState.artist : "Media Session";
-                        color: #94a3b8; font-size: 11.5px; font-weight: 500; overflow: elide;
+                        text: MediaState.title != "" ? MediaState.title : "Không rõ tên bài";
+                        color: Theme.text-primary;
+                        font-size: 16px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        min-width: 0px;
+                        text: MediaState.skip-failed ? "Trình phát từ chối chuyển bài"
+                            : (prev-ta.has-hover && !MediaState.can-prev) ? "Không có bài trước"
+                            : (next-ta.has-hover && !MediaState.can-next) ? "Không có bài tiếp theo"
+                            : (MediaState.artist != "" ? MediaState.artist : "Phiên phát media");
+                        color: Theme.text-secondary;
+                        font-size: 12px;
+                        font-weight: 400;
+                        overflow: elide;
                     }
                 }
             }
 
-            Rectangle {
-                width: 36px; height: 28px;
+            // Right 6-bar Visualizer
+            MediaWave {
+                width: 30px;
+                height: 24px;
                 y: (parent.height - self.height) * 0.5;
-                border-radius: 8px;
-                background: Theme.card-bg;
-                border-width: 1px;
-                border-color: Theme.card-border;
-
-                SoundWave {
-                    width: 100%; height: 100%;
-                    bar-color: MediaState.accent;
-                    max-h: 16px; bar-w: 2.8px;
-                    w0: MediaState.wave-0; w1: MediaState.wave-1;
-                    w2: MediaState.wave-2; w3: MediaState.wave-3;
-                }
+                bar-color: MediaState.playing ? Theme.text-primary : Theme.text-subtle;
+                max-h: 20px;
+                bar-w: 3px;
+                w0: MediaState.wave-0;
+                w1: MediaState.wave-1;
+                w2: MediaState.wave-2;
+                w3: MediaState.wave-3;
             }
         }
 
-        VerticalLayout {
-            spacing: 2px;
+        // 2. Inline Scrubber Row (1:42  [=====-----]  4:03)
+        HorizontalLayout {
+            height: 16px;
+            spacing: 10px;
+
+            Text {
+                text: MediaState.pos-text;
+                color: Theme.text-secondary;
+                font-size: 11px;
+                font-weight: 500;
+                vertical-alignment: center;
+            }
 
             seek-area := Rectangle {
-                height: 12px;
+                horizontal-stretch: 1;
+                height: 16px;
                 background: transparent;
 
                 Rectangle {
-                    y: 4px; width: parent.width;
+                    y: (parent.height - self.height) * 0.5;
+                    width: parent.width;
                     height: seek-ta.has-hover ? 5.5px : 4px;
                     border-radius: 3px;
-                    background: #ffffff1c;
+                    background: Theme.slider-track;
                     clip: true;
 
                     Rectangle {
-                        x: 0px; y: 0px;
+                        x: 0px;
+                        y: 0px;
                         width: parent.width * clamp(MediaState.progress, 0.0, 1.0);
                         height: parent.height;
                         border-radius: 3px;
-                        background: MediaState.accent;
+                        background: Theme.text-primary;
                     }
                 }
 
@@ -198,59 +432,185 @@ export component MediaExpanded inherits Rectangle {
                             MediaState.seek(r);
                         }
                     }
+                    moved => {
+                        if (self.pressed) {
+                            let r = clamp(self.mouse-x / max(1px, seek-area.width), 0.0, 1.0);
+                            MediaState.seek(r);
+                        }
+                    }
                 }
             }
 
-            HorizontalLayout {
-                height: 13px;
-                Text { text: MediaState.pos-text; color: #8e96a8; font-size: 10.5px; font-weight: 600; }
-                Rectangle { horizontal-stretch: 1; }
-                Text { text: MediaState.dur-text; color: #8e96a8; font-size: 10.5px; font-weight: 600; }
+            Text {
+                text: MediaState.dur-text;
+                color: Theme.text-secondary;
+                font-size: 11px;
+                font-weight: 500;
+                vertical-alignment: center;
             }
         }
 
+        // 3. Controls Row: Left Playback · Right Volume & Device
         HorizontalLayout {
             vertical-stretch: 1;
-            alignment: center;
-            spacing: 14px;
+            alignment: space-between;
+            spacing: 12px;
 
-            Rectangle {
-                width: 36px; height: 30px;
-                y: (parent.height - self.height) * 0.5;
-                border-radius: 9px;
-                opacity: MediaState.can-prev ? 1.0 : 0.38;
-                background: MediaState.can-prev && prev-ta.has-hover ? Theme.chip-hover : Theme.chip-bg;
-                border-width: 1px; border-color: Theme.chip-border;
+            // Playback group
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: center;
 
-                Image { source: Icons.previous; colorize: Theme.text-primary; width: 13px; height: 13px; image-fit: contain; }
-                prev-ta := TouchArea {
-                    mouse-cursor: MediaState.can-prev ? pointer : default;
-                    clicked => { if (MediaState.can-prev) { MediaState.prev(); } }
+                Rectangle {
+                    width: 30px;
+                    height: 30px;
+                    y: (parent.height - self.height) * 0.5;
+                    border-radius: 15px;
+                    opacity: MediaState.can-prev ? 1.0 : 0.35;
+                    background: MediaState.can-prev && prev-ta.has-hover ? Theme.btn-hover : transparent;
+
+                    Image {
+                        source: Icons.previous;
+                        colorize: Theme.text-primary;
+                        width: 18px;
+                        height: 18px;
+                        image-fit: contain;
+                    }
+                    prev-ta := TouchArea {
+                        mouse-cursor: MediaState.can-prev ? pointer : default;
+                        clicked => { if (MediaState.can-prev) { MediaState.prev(); } }
+                    }
+                }
+
+                // White Circular Play / Pause button (matches pp5CQ 38×38 circle)
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    y: (parent.height - self.height) * 0.5;
+                    border-radius: 18px;
+                    background: play-ta.has-hover ? #e4e4e7 : #ffffff;
+
+                    Image {
+                        source: MediaState.playing ? Icons.pause : Icons.play;
+                        colorize: #040405;
+                        width: 18px;
+                        height: 18px;
+                        image-fit: contain;
+                    }
+                    play-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { MediaState.play-pause(); }
+                    }
+                }
+
+                Rectangle {
+                    width: 30px;
+                    height: 30px;
+                    y: (parent.height - self.height) * 0.5;
+                    border-radius: 15px;
+                    opacity: MediaState.can-next ? 1.0 : 0.35;
+                    background: MediaState.can-next && next-ta.has-hover ? Theme.btn-hover : transparent;
+
+                    Image {
+                        source: Icons.next;
+                        colorize: Theme.text-primary;
+                        width: 18px;
+                        height: 18px;
+                        image-fit: contain;
+                    }
+                    next-ta := TouchArea {
+                        mouse-cursor: MediaState.can-next ? pointer : default;
+                        clicked => { if (MediaState.can-next) { MediaState.next(); } }
+                    }
                 }
             }
 
-            Rectangle {
-                width: 48px; height: 32px;
-                y: (parent.height - self.height) * 0.5;
-                border-radius: 11px;
-                background: play-ta.has-hover ? #ffffff : #e2e8f0;
+            // Volume & Output Device group
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: center;
 
-                Image { source: MediaState.playing ? Icons.pause : Icons.play; colorize: #090a0d; width: 14px; height: 14px; image-fit: contain; }
-                play-ta := TouchArea { mouse-cursor: pointer; clicked => { MediaState.play-pause(); } }
-            }
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    y: (parent.height - self.height) * 0.5;
+                    border-radius: 14px;
+                    background: mute-ta.has-hover ? Theme.btn-hover : transparent;
 
-            Rectangle {
-                width: 36px; height: 30px;
-                y: (parent.height - self.height) * 0.5;
-                border-radius: 9px;
-                opacity: MediaState.can-next ? 1.0 : 0.38;
-                background: MediaState.can-next && next-ta.has-hover ? Theme.chip-hover : Theme.chip-bg;
-                border-width: 1px; border-color: Theme.chip-border;
+                    Image {
+                        source: (MediaState.volume-muted || MediaState.volume-pct <= 0)
+                            ? Icons.volume-muted
+                            : (MediaState.volume-pct < 50 ? Icons.volume-low : Icons.volume-high);
+                        colorize: MediaState.volume-muted ? #f87171 : Theme.text-secondary;
+                        width: 17.5px;
+                        height: 17.5px;
+                        image-fit: contain;
+                    }
+                    mute-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { MediaState.toggle-mute(); }
+                    }
+                }
 
-                Image { source: Icons.next; colorize: Theme.text-primary; width: 13px; height: 13px; image-fit: contain; }
-                next-ta := TouchArea {
-                    mouse-cursor: MediaState.can-next ? pointer : default;
-                    clicked => { if (MediaState.can-next) { MediaState.next(); } }
+                vol-area := Rectangle {
+                    width: 76px;
+                    height: 20px;
+                    y: (parent.height - self.height) * 0.5;
+                    background: transparent;
+
+                    Rectangle {
+                        y: (parent.height - self.height) * 0.5;
+                        width: parent.width;
+                        height: vol-ta.has-hover ? 5px : 4px;
+                        border-radius: 3px;
+                        background: Theme.slider-track;
+                        clip: true;
+
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            width: parent.width * (MediaState.volume-muted ? 0.0 : clamp(MediaState.volume-pct / 100.0, 0.0, 1.0));
+                            height: parent.height;
+                            border-radius: 3px;
+                            background: MediaState.volume-muted ? Theme.text-subtle : #ffffffe6;
+                        }
+                    }
+
+                    vol-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        pointer-event(ev) => {
+                            if (ev.kind == PointerEventKind.down) {
+                                let r = clamp(self.mouse-x / max(1px, vol-area.width), 0.0, 1.0);
+                                MediaState.set-volume(r);
+                            }
+                        }
+                        moved => {
+                            if (self.pressed) {
+                                let r = clamp(self.mouse-x / max(1px, vol-area.width), 0.0, 1.0);
+                                MediaState.set-volume(r);
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    y: (parent.height - self.height) * 0.5;
+                    border-radius: 14px;
+                    background: dev-out-ta.has-hover ? Theme.btn-hover : transparent;
+
+                    Image {
+                        source: Icons.headphones;
+                        colorize: dev-out-ta.has-hover ? Theme.text-primary : Theme.text-secondary;
+                        width: 17.5px;
+                        height: 17.5px;
+                        image-fit: contain;
+                    }
+                    dev-out-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { MediaState.open-devices(); }
+                    }
                 }
             }
         }

@@ -3,10 +3,11 @@ use std::rc::Rc;
 
 use slint::ComponentHandle;
 
+use crate::core::config::{save_dyi_config, DyiConfig};
 use crate::core::platform;
 use crate::{AutoclickState, DyiLabWindow};
 
-use super::module::{AutoclickEngine, HotkeyKind, MouseButtonKind};
+use super::module::{AutoclickEngine, ClickMode, HotkeyKind, MouseButtonKind};
 
 pub struct AutoclickBridge {
     engine: Rc<RefCell<AutoclickEngine>>,
@@ -14,9 +15,34 @@ pub struct AutoclickBridge {
 }
 
 impl AutoclickBridge {
-    pub fn init(ui: &DyiLabWindow) -> Self {
+    pub fn init(ui: &DyiLabWindow, config: Rc<RefCell<DyiConfig>>) -> Self {
         let engine = Rc::new(RefCell::new(AutoclickEngine::new()));
         let s = ui.global::<AutoclickState>();
+        {
+            let cfg = config.borrow();
+            let mut eng = engine.borrow_mut();
+            eng.set_interval_ms(cfg.autoclick_interval_ms.clamp(10, 500));
+            let btn = MouseButtonKind::from_index(cfg.autoclick_button);
+            eng.set_button_kind(btn);
+            eng.set_jitter_enabled(cfg.autoclick_jitter);
+            let hk = HotkeyKind::from_index(cfg.autoclick_hotkey);
+            eng.set_hotkey_kind(hk);
+
+            let actual = eng.interval_ms();
+            let cps = eng.cps_estimate();
+            let cps_str = if cps >= 10.0 {
+                format!("{:.0}/s", cps)
+            } else {
+                format!("{:.1}/s", cps)
+            };
+            s.set_interval_ms(actual as i32);
+            s.set_cps_text(cps_str.into());
+            s.set_cps_num(cps.round().clamp(1.0, 100.0) as i32);
+            s.set_button(btn.index());
+            s.set_jitter(cfg.autoclick_jitter);
+            s.set_hotkey(hk.index());
+            s.set_hotkey_label(hk.label().into());
+        }
 
         let toggle_fn = {
             let engine = engine.clone();
@@ -46,10 +72,16 @@ impl AutoclickBridge {
         {
             let engine = engine.clone();
             let ui_weak = ui.as_weak();
+            let cfg = config.clone();
             s.on_set_interval(move |ms| {
                 let eng = engine.borrow();
                 eng.set_interval_ms(ms.max(10) as u32);
                 let actual = eng.interval_ms();
+                {
+                    let mut c = cfg.borrow_mut();
+                    c.autoclick_interval_ms = actual;
+                    save_dyi_config(&c);
+                }
                 let cps = eng.cps_estimate();
                 let cps_str = if cps >= 10.0 {
                     format!("{:.0}/s", cps)
@@ -60,15 +92,22 @@ impl AutoclickBridge {
                     let st = u.global::<AutoclickState>();
                     st.set_interval_ms(actual as i32);
                     st.set_cps_text(cps_str.into());
+                    st.set_cps_num(cps.round().clamp(1.0, 100.0) as i32);
                 }
             });
         }
         {
             let engine = engine.clone();
             let ui_weak = ui.as_weak();
+            let cfg = config.clone();
             s.on_set_button(move |idx| {
                 let btn = MouseButtonKind::from_index(idx);
                 engine.borrow().set_button_kind(btn);
+                {
+                    let mut c = cfg.borrow_mut();
+                    c.autoclick_button = btn.index();
+                    save_dyi_config(&c);
+                }
                 if let Some(u) = ui_weak.upgrade() {
                     u.global::<AutoclickState>().set_button(btn.index());
                 }
@@ -77,10 +116,16 @@ impl AutoclickBridge {
         {
             let engine = engine.clone();
             let ui_weak = ui.as_weak();
+            let cfg = config.clone();
             s.on_toggle_jitter(move || {
                 let eng = engine.borrow();
                 let next = !eng.jitter_enabled();
                 eng.set_jitter_enabled(next);
+                {
+                    let mut c = cfg.borrow_mut();
+                    c.autoclick_jitter = next;
+                    save_dyi_config(&c);
+                }
                 if let Some(u) = ui_weak.upgrade() {
                     u.global::<AutoclickState>().set_jitter(next);
                 }
@@ -89,10 +134,39 @@ impl AutoclickBridge {
         {
             let engine = engine.clone();
             let ui_weak = ui.as_weak();
+            s.on_set_click_mode(move |idx| {
+                let m = ClickMode::from_index(idx);
+                engine.borrow().set_click_mode(m);
+                if let Some(u) = ui_weak.upgrade() {
+                    u.global::<AutoclickState>().set_click_mode(m.index());
+                }
+            });
+        }
+        {
+            let engine = engine.clone();
+            let ui_weak = ui.as_weak();
+            s.on_toggle_repeat_limit(move || {
+                let eng = engine.borrow();
+                let next = if eng.repeat_limit() == 0 { 500 } else { 0 };
+                eng.set_repeat_limit(next);
+                if let Some(u) = ui_weak.upgrade() {
+                    u.global::<AutoclickState>().set_repeat_limit(next as i32);
+                }
+            });
+        }
+        {
+            let engine = engine.clone();
+            let ui_weak = ui.as_weak();
+            let cfg = config.clone();
             s.on_set_hotkey(move |idx| {
                 let hk = HotkeyKind::from_index(idx);
                 engine.borrow_mut().set_hotkey_kind(hk);
                 platform::set_autoclick_hotkey_vk(hk.vk_code());
+                {
+                    let mut c = cfg.borrow_mut();
+                    c.autoclick_hotkey = hk.index();
+                    save_dyi_config(&c);
+                }
                 if let Some(u) = ui_weak.upgrade() {
                     let st = u.global::<AutoclickState>();
                     st.set_hotkey(hk.index());

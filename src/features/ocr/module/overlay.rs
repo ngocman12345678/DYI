@@ -8,7 +8,10 @@ use windows::Win32::{
 };
 
 pub(super) type Region = (i32, i32, i32, i32);
-pub(super) struct Overlay(HWND);
+pub(super) struct Overlay {
+    hwnd: HWND,
+    hidden: bool,
+}
 
 const TRANSPARENT_KEY: COLORREF = COLORREF(0x00FF00FF);
 
@@ -291,7 +294,10 @@ impl Overlay {
                 None,
             )
             .map_err(|e| e.to_string())?;
-            let window = Self(hwnd);
+            let window = Self {
+                hwnd,
+                hidden: false,
+            };
             SetLayeredWindowAttributes(hwnd, TRANSPARENT_KEY, 0, LWA_COLORKEY)
                 .map_err(|e| e.to_string())?;
             SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
@@ -300,14 +306,30 @@ impl Overlay {
         }
     }
 
-    pub(super) fn show(&self, text: &str) {
+    pub(super) fn set_hidden(&mut self, hidden: bool) {
+        self.hidden = hidden;
+        unsafe {
+            if hidden {
+                let _ = ShowWindow(self.hwnd, SW_HIDE);
+            } else {
+                let has_content = BOXES.with(|l| !l.borrow().is_empty());
+                if has_content {
+                    let _ = InvalidateRect(self.hwnd, None, false);
+                    let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                    let _ = UpdateWindow(self.hwnd);
+                }
+            }
+        }
+    }
+
+    pub(super) fn show(&mut self, text: &str) {
         if text.is_empty() {
             self.show_boxes(&[]);
             return;
         }
         let mut rect = RECT::default();
         unsafe {
-            let _ = GetClientRect(self.0, &mut rect);
+            let _ = GetClientRect(self.hwnd, &mut rect);
         }
         let fallback = CaptionBox {
             text: text.to_string(),
@@ -321,7 +343,7 @@ impl Overlay {
         self.show_boxes(&[fallback]);
     }
 
-    pub(super) fn show_boxes(&self, boxes: &[CaptionBox]) {
+    pub(super) fn show_boxes(&mut self, boxes: &[CaptionBox]) {
         unsafe {
             let joined = boxes
                 .iter()
@@ -334,12 +356,12 @@ impl Overlay {
                 v.clear();
                 v.extend_from_slice(boxes);
             });
-            if boxes.is_empty() {
-                let _ = ShowWindow(self.0, SW_HIDE);
+            if boxes.is_empty() || self.hidden {
+                let _ = ShowWindow(self.hwnd, SW_HIDE);
             } else {
-                let _ = InvalidateRect(self.0, None, false);
-                let _ = ShowWindow(self.0, SW_SHOWNOACTIVATE);
-                let _ = UpdateWindow(self.0);
+                let _ = InvalidateRect(self.hwnd, None, false);
+                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                let _ = UpdateWindow(self.hwnd);
             }
         }
     }
@@ -347,7 +369,7 @@ impl Overlay {
     pub(super) fn pump(&self) {
         unsafe {
             let mut msg = MSG::default();
-            while PeekMessageW(&mut msg, self.0, 0, 0, PM_REMOVE).as_bool() {
+            while PeekMessageW(&mut msg, self.hwnd, 0, 0, PM_REMOVE).as_bool() {
                 DispatchMessageW(&msg);
             }
         }
@@ -357,7 +379,7 @@ impl Overlay {
 impl Drop for Overlay {
     fn drop(&mut self) {
         unsafe {
-            let _ = DestroyWindow(self.0);
+            let _ = DestroyWindow(self.hwnd);
         }
         CAPTION.with(|s| s.borrow_mut().clear());
         BOXES.with(|list| list.borrow_mut().clear());
@@ -399,7 +421,7 @@ mod tests {
             let _ = UpdateWindow(source);
             sleep(Duration::from_millis(100));
             let before = GetForegroundWindow();
-            let panel = Overlay::new(region).unwrap();
+            let mut panel = Overlay::new(region).unwrap();
             assert_eq!(source_at(region), source);
             for (sentence, wide) in [
                 ("Open the door", w!("Open the door")),
@@ -423,11 +445,11 @@ mod tests {
                 panel.pump();
                 sleep(Duration::from_millis(180));
                 println!("{sentence} -> {translated}");
-                assert!(IsWindowVisible(panel.0).as_bool());
+                assert!(IsWindowVisible(panel.hwnd).as_bool());
                 assert_eq!(source_at(region), source);
-                assert!(GetForegroundWindow() != panel.0 && before != panel.0);
+                assert!(GetForegroundWindow() != panel.hwnd && before != panel.hwnd);
                 assert_eq!(
-                    GetWindowLongW(panel.0, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0,
+                    GetWindowLongW(panel.hwnd, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0,
                     WS_EX_TRANSPARENT.0
                 );
                 assert_eq!(
@@ -437,7 +459,7 @@ mod tests {
                 );
             }
             panel.show("");
-            assert!(!IsWindowVisible(panel.0).as_bool());
+            assert!(!IsWindowVisible(panel.hwnd).as_bool());
             drop(panel);
             // Drive the real polling loop with cached translations, without contacting a service.
             let mut session = super::super::live::Session::start(region).unwrap();
@@ -455,10 +477,10 @@ mod tests {
                 let end = std::time::Instant::now() + Duration::from_secs(3);
                 loop {
                     sleep(Duration::from_millis(35));
-                    if let Some((_, translated, _)) =
+                    if let Some(upd) =
                         session.tick(super::super::TargetLang::Vi, false).unwrap()
                     {
-                        if translated == wanted {
+                        if upd.translated == wanted {
                             break;
                         }
                     }
@@ -492,13 +514,13 @@ mod tests {
             let mut waiting = false;
             loop {
                 sleep(Duration::from_millis(35));
-                if let Some((_, translation, status)) = session.tick(TargetLang::Vi, false).unwrap() {
-                    if !waiting && status.contains("429") {
+                if let Some(upd) = session.tick(TargetLang::Vi, false).unwrap() {
+                    if !waiting && upd.status.contains("429") {
                         waiting = true;
                         SetWindowTextW(source, w!("Go now")).unwrap();
                         let _ = UpdateWindow(source);
                     }
-                    if translation == "Đi ngay" {
+                    if upd.translated == "Đi ngay" {
                         break;
                     }
                 }

@@ -17,26 +17,66 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-pub use audio::AudioDeviceEntry;
+pub use audio::{AppAudioSessionEntry, AudioDeviceEntry};
 pub use brightness::MonitorBrightnessEntry;
 pub use usb::UsbDriveEntry;
 pub use wireless::{summarize_connected_batteries, WirelessDeviceEntry, WirelessTransport};
 
-pub const DEVICES_POPUP_WIDTH: f32 = 360.0;
-pub const DEVICES_POPUP_HEIGHT: f32 = 412.0;
-pub const DEVICES_SUBPAGE_HEIGHT: f32 = 400.0;
+pub const DEVICES_POPUP_WIDTH: f32 = 432.0;
+pub const DEVICES_POPUP_HEIGHT: f32 = 520.0;
+pub const DEVICES_MAX_CARD_HEIGHT: f32 = 508.0;
 
 /// Exact card height matching `devices.slint` so the Liquid Glass lens aligns pixel-for-pixel.
-pub fn compute_devices_card_height(page: i32, wireless_count: usize, has_multi_monitor: bool) -> f32 {
-    if page != 0 {
-        return DEVICES_SUBPAGE_HEIGHT;
+/// Pages:
+/// - `0`: Tổng quan (`sv2_3l` / `tp_3m`)
+/// - `1`: Thiết bị (`usbCard_3h` / `upop_3i`)
+/// - `2`: Bộ trộn âm thanh (`svMix_1` / `mixPop_1`)
+/// - `3`: Độ sáng màn hình (`svBrt_1` / `brtPop_1`)
+pub fn compute_devices_card_height(
+    page: i32,
+    usb_count: usize,
+    wireless_count: usize,
+    app_count: usize,
+    monitor_count: usize,
+    picker_extra_h: f32,
+) -> f32 {
+    match page {
+        0 => {
+            let preview_h: f32 = if wireless_count >= 2 {
+                92.0
+            } else if wireless_count == 1 || usb_count > 0 {
+                50.0
+            } else {
+                42.0
+            };
+            (244.0_f32 + preview_h).min(DEVICES_MAX_CARD_HEIGHT)
+        }
+        1 => {
+            let total = usb_count + wireless_count;
+            let list_h = if total == 0 {
+                68.0
+            } else {
+                let shown = total.min(4) as f32;
+                shown * 56.0 + (shown - 1.0) * 8.0 + 4.0
+            };
+            (102.0 + list_h).min(DEVICES_MAX_CARD_HEIGHT)
+        }
+        2 => {
+            let apps_h = if app_count == 0 {
+                50.0
+            } else {
+                let shown = app_count.min(4) as f32;
+                shown * 54.0 + (shown - 1.0) * 7.0 + 4.0
+            };
+            (238.0 + picker_extra_h.max(0.0) + apps_h).min(DEVICES_MAX_CARD_HEIGHT)
+        }
+        3 => {
+            let shown = monitor_count.clamp(1, 4) as f32;
+            let mon_h = shown * 60.0 + (shown - 1.0) * 9.0 + 4.0;
+            (72.0 + mon_h).min(DEVICES_MAX_CARD_HEIGHT)
+        }
+        _ => 340.0,
     }
-    let list_h = if wireless_count == 0 {
-        42.0
-    } else {
-        (wireless_count.min(3) as f32) * 40.0 + 4.0
-    };
-    245.0 + list_h + if has_multi_monitor { 26.0 } else { 0.0 }
 }
 
 #[derive(Debug, Clone)]
@@ -51,8 +91,12 @@ pub struct DevicesSnapshot {
 
     pub volume_pct: i32,
     pub volume_muted: bool,
+    pub mic_pct: i32,
+    pub mic_muted: bool,
+    pub mic_supported: bool,
     pub audio_outputs: Vec<AudioDeviceEntry>,
     pub audio_inputs: Vec<AudioDeviceEntry>,
+    pub app_sessions: Vec<AppAudioSessionEntry>,
 
     pub usb_drives: Vec<UsbDriveEntry>,
     pub wireless_devices: Vec<WirelessDeviceEntry>,
@@ -69,8 +113,12 @@ impl Default for DevicesSnapshot {
             brightness_supported: false,
             volume_pct: 50,
             volume_muted: false,
+            mic_pct: 80,
+            mic_muted: false,
+            mic_supported: false,
             audio_outputs: Vec::new(),
             audio_inputs: Vec::new(),
+            app_sessions: Vec::new(),
             usb_drives: Vec::new(),
             wireless_devices: Vec::new(),
         }
@@ -80,10 +128,16 @@ impl Default for DevicesSnapshot {
 #[derive(Debug, Clone)]
 pub enum DeviceCommand {
     RefreshAll,
+    RefreshAudioFast,
     SelectMonitor(i32),
     SetBrightness { monitor_idx: i32, pct: i32 },
     SetVolume(f32),
     ToggleMute,
+    SetMicVolume(f32),
+    ToggleMicMute,
+    SetAppVolume { app_key: String, ratio: f32 },
+    ToggleAppMute(String),
+    ResetAppVolumes,
     SetDefaultAudio(String),
     EjectUsb(String),
     OpenDrive(String),
@@ -182,34 +236,50 @@ fn worker_loop(rx: Receiver<DeviceCommand>, state: Arc<Mutex<DevicesSnapshot>>) 
     let mut battery_cache: HashMap<String, (i32, bool)> = HashMap::new();
 
     while let Ok(first_cmd) = rx.recv() {
-        // Coalesce burst slider updates (brightness / volume) AND duplicate RefreshAll
-        // so hardware I2C never lags and Sync can never queue/spin repeatedly.
+        // Coalesce burst slider updates (brightness / volume / mic / app volume) AND duplicate refreshes
+        // so hardware I2C / WASAPI never lags and Sync can never queue/spin repeatedly.
         let mut cmd = first_cmd;
         let mut shutdown = matches!(cmd, DeviceCommand::Shutdown);
         if matches!(
             cmd,
             DeviceCommand::SetBrightness { .. }
                 | DeviceCommand::SetVolume(_)
+                | DeviceCommand::SetMicVolume(_)
+                | DeviceCommand::SetAppVolume { .. }
                 | DeviceCommand::RefreshAll
+                | DeviceCommand::RefreshAudioFast
         ) {
             while let Ok(next) = rx.try_recv() {
-                match next {
-                    DeviceCommand::Shutdown => {
+                match (&cmd, next) {
+                    (_, DeviceCommand::Shutdown) => {
                         shutdown = true;
                         break;
                     }
-                    DeviceCommand::SetBrightness { .. }
-                        if matches!(cmd, DeviceCommand::SetBrightness { .. }) =>
-                    {
-                        cmd = next;
+                    (
+                        DeviceCommand::SetBrightness { monitor_idx: a, .. },
+                        n @ DeviceCommand::SetBrightness { monitor_idx: b, .. },
+                    ) if *a == b => {
+                        cmd = n;
                     }
-                    DeviceCommand::SetVolume(_) if matches!(cmd, DeviceCommand::SetVolume(_)) => {
-                        cmd = next;
+                    (DeviceCommand::SetVolume(_), n @ DeviceCommand::SetVolume(_)) => {
+                        cmd = n;
                     }
-                    DeviceCommand::RefreshAll if matches!(cmd, DeviceCommand::RefreshAll) => {
-                        cmd = next;
+                    (DeviceCommand::SetMicVolume(_), n @ DeviceCommand::SetMicVolume(_)) => {
+                        cmd = n;
                     }
-                    other => {
+                    (
+                        DeviceCommand::SetAppVolume { app_key: a, .. },
+                        DeviceCommand::SetAppVolume { app_key: b, ratio },
+                    ) if *a == b => {
+                        cmd = DeviceCommand::SetAppVolume { app_key: b, ratio };
+                    }
+                    (DeviceCommand::RefreshAll, n @ DeviceCommand::RefreshAll) => {
+                        cmd = n;
+                    }
+                    (DeviceCommand::RefreshAudioFast, n @ DeviceCommand::RefreshAudioFast) => {
+                        cmd = n;
+                    }
+                    (_, other) => {
                         handle_command(&state, cmd, &mut battery_cache);
                         cmd = other;
                         break;
@@ -243,14 +313,18 @@ fn handle_command(
                 s.busy = true;
             });
 
-            // Fast Win32 native calls first (Audio + USB) so UI updates in <20ms!
+            // Fast Win32 native calls first (Audio + Mixer + USB) so UI updates in <20ms!
             let audio_snap = audio::query_audio_snapshot();
             let usb_drives = usb::list_usb_drives();
             update_state(state, |s| {
                 s.volume_pct = audio_snap.volume_pct;
                 s.volume_muted = audio_snap.volume_muted;
+                s.mic_pct = audio_snap.mic_pct;
+                s.mic_muted = audio_snap.mic_muted;
+                s.mic_supported = audio_snap.mic_supported;
                 s.audio_outputs = audio_snap.outputs;
                 s.audio_inputs = audio_snap.inputs;
+                s.app_sessions = audio_snap.app_sessions;
                 s.usb_drives = usb_drives;
             });
 
@@ -276,6 +350,19 @@ fn handle_command(
                 s.busy = false;
             });
         }
+        DeviceCommand::RefreshAudioFast => {
+            let audio_snap = audio::query_audio_snapshot();
+            update_state(state, |s| {
+                s.volume_pct = audio_snap.volume_pct;
+                s.volume_muted = audio_snap.volume_muted;
+                s.mic_pct = audio_snap.mic_pct;
+                s.mic_muted = audio_snap.mic_muted;
+                s.mic_supported = audio_snap.mic_supported;
+                s.audio_outputs = audio_snap.outputs;
+                s.audio_inputs = audio_snap.inputs;
+                s.app_sessions = audio_snap.app_sessions;
+            });
+        }
         DeviceCommand::SelectMonitor(idx) => {
             update_state(state, |s| {
                 let sel = if idx < -1 || idx >= s.monitors.len() as i32 {
@@ -289,14 +376,13 @@ fn handle_command(
         }
         DeviceCommand::SetBrightness { monitor_idx, pct } => {
             let clamped = brightness::clamp_brightness(pct);
-            let target_id = {
-                let s = state.lock().unwrap();
+            let target_id = state.lock().ok().and_then(|s| {
                 if monitor_idx >= 0 {
                     s.monitors.get(monitor_idx as usize).map(|m| m.id.clone())
                 } else {
                     None
                 }
-            };
+            });
             if brightness::set_brightness(target_id.as_deref(), clamped).is_ok() {
                 update_state(state, |s| {
                     for (i, m) in s.monitors.iter_mut().enumerate() {
@@ -304,7 +390,8 @@ fn handle_command(
                             m.brightness_pct = clamped as i32;
                         }
                     }
-                    s.brightness_pct = clamped as i32;
+                    s.brightness_pct =
+                        compute_display_brightness(&s.monitors, s.selected_monitor_idx);
                 });
             }
         }
@@ -325,6 +412,61 @@ fn handle_command(
                 });
             }
         }
+        DeviceCommand::SetMicVolume(ratio) => {
+            if let Ok(pct) = audio::set_mic_volume(ratio) {
+                update_state(state, |s| {
+                    s.mic_pct = pct;
+                    if pct > 0 {
+                        s.mic_muted = false;
+                    }
+                });
+            }
+        }
+        DeviceCommand::ToggleMicMute => {
+            if let Ok(muted) = audio::toggle_mic_mute() {
+                update_state(state, |s| {
+                    s.mic_muted = muted;
+                });
+            }
+        }
+        DeviceCommand::SetAppVolume { app_key, ratio } => {
+            if let Ok(pct) = audio::set_app_volume(&app_key, ratio) {
+                update_state(state, |s| {
+                    if let Some(app) = s.app_sessions.iter_mut().find(|a| a.app_key == app_key) {
+                        app.volume_pct = pct;
+                        if pct > 0 {
+                            app.muted = false;
+                        }
+                    }
+                });
+            }
+        }
+        DeviceCommand::ToggleAppMute(app_key) => {
+            if let Ok(muted) = audio::toggle_app_mute(&app_key) {
+                update_state(state, |s| {
+                    if let Some(app) = s.app_sessions.iter_mut().find(|a| a.app_key == app_key) {
+                        app.muted = muted;
+                        if muted {
+                            app.is_playing = false;
+                        }
+                    }
+                });
+            }
+        }
+        DeviceCommand::ResetAppVolumes => {
+            let _ = audio::reset_all_app_volumes();
+            let snap = audio::query_audio_snapshot();
+            update_state(state, |s| {
+                s.volume_pct = snap.volume_pct;
+                s.volume_muted = snap.volume_muted;
+                s.mic_pct = snap.mic_pct;
+                s.mic_muted = snap.mic_muted;
+                s.mic_supported = snap.mic_supported;
+                s.audio_outputs = snap.outputs;
+                s.audio_inputs = snap.inputs;
+                s.app_sessions = snap.app_sessions;
+            });
+        }
         DeviceCommand::SetDefaultAudio(id) => {
             update_state(state, |s| {
                 s.busy = true;
@@ -334,8 +476,12 @@ fn handle_command(
                 update_state(state, |s| {
                     s.volume_pct = snap.volume_pct;
                     s.volume_muted = snap.volume_muted;
+                    s.mic_pct = snap.mic_pct;
+                    s.mic_muted = snap.mic_muted;
+                    s.mic_supported = snap.mic_supported;
                     s.audio_outputs = snap.outputs;
                     s.audio_inputs = snap.inputs;
+                    s.app_sessions = snap.app_sessions;
                     s.busy = false;
                 });
             } else {
@@ -432,9 +578,14 @@ mod tests {
     #[test]
     fn formats_drive_capacity_and_brightness_clamping() {
         let txt = usb::format_capacity(16 * 1024 * 1024 * 1024, 64 * 1024 * 1024 * 1024);
-        assert_eq!(txt, "16.0 GB free / 64.0 GB");
+        assert_eq!(txt, "Trống 16.0 GB / 64.0 GB");
         assert_eq!(brightness::clamp_brightness(-10), 0);
         assert_eq!(brightness::clamp_brightness(140), 100);
+        // Card height invariants across all 4 unified pages
+        assert!(compute_devices_card_height(0, 1, 3, 0, 2, 0.0) <= DEVICES_MAX_CARD_HEIGHT);
+        assert!(compute_devices_card_height(1, 1, 3, 0, 2, 0.0) <= DEVICES_MAX_CARD_HEIGHT);
+        assert!(compute_devices_card_height(2, 1, 3, 4, 2, 120.0) <= DEVICES_MAX_CARD_HEIGHT);
+        assert!(compute_devices_card_height(3, 1, 3, 0, 2, 0.0) < 260.0);
     }
 
     #[test]

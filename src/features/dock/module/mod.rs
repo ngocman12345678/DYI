@@ -12,8 +12,6 @@ pub const DOCK_MENU_HEIGHT: f32 = 304.0;
 pub const BASE_ICON_SIZE: f32 = 40.0;
 pub const ICON_GAP: f32 = 8.0;
 pub const DIVIDER_GAP: f32 = 22.0;
-// Windows tray: hidden icons (30) + Search (30) + Peripherals (30) + Quick Settings (64) + clock (82) + power (33) + 5×4px gaps = 289.
-pub const TRAY_WIDTH: f32 = if cfg!(windows) { 289.0 } else { 135.0 };
 pub const DOCK_BAR_HEIGHT: f32 = 62.0;
 pub const MAX_DOCK_APPS: usize = 16;
 
@@ -78,6 +76,7 @@ pub struct DockFrame {
     pub radius_bottom: f32,
     pub chamfer: f32,
     pub tray_x: f32,
+    pub tray_width: f32,
     pub tooltip_visible: bool,
     pub tooltip_text: String,
     pub tooltip_x: f32,
@@ -269,6 +268,10 @@ pub struct DockSpringRig {
     pub visible: bool,
     pub visibility: DockVisibility,
     pub reveal: EdgeReveal,
+    pub magnify_enabled: bool,
+    pub show_tray: bool,
+    pub show_clock: bool,
+    pub show_power: bool,
     pinned_apps: Vec<PinnedApp>,
     custom_icons: HashMap<String, (String, slint::Image)>,
     slots: Vec<DockSlot>,
@@ -287,6 +290,10 @@ impl DockSpringRig {
             visible: true,
             visibility: DockVisibility::Shown,
             reveal: EdgeReveal::default(),
+            magnify_enabled: true,
+            show_tray: true,
+            show_clock: true,
+            show_power: true,
             pinned_apps: load_pinned_apps(),
             custom_icons: load_custom_icons(),
             slots: Vec::new(),
@@ -460,10 +467,59 @@ impl DockSpringRig {
         )
     }
 
+    pub fn effective_tray_width(&self) -> f32 {
+        #[cfg(windows)]
+        {
+            let mut w = 0.0_f32;
+            let mut groups = 0_u32;
+            if self.show_tray {
+                // hidden(30) + gap(5) + search(30) + gap(5) + unified control pill(90) = 160
+                w += 160.0;
+                groups += 1;
+            }
+            if self.show_clock {
+                w += 82.0;
+                groups += 1;
+            }
+            if self.show_power {
+                w += 34.0;
+                groups += 1;
+            }
+            if groups > 1 {
+                w += (groups - 1) as f32 * 5.0;
+            }
+            w
+        }
+        #[cfg(not(windows))]
+        {
+            let mut w = 0.0_f32;
+            let mut groups = 0_u32;
+            if self.show_tray {
+                w += 36.0;
+                groups += 1;
+            }
+            if self.show_clock {
+                w += 90.0;
+                groups += 1;
+            }
+            if groups > 1 {
+                w += 9.0;
+            }
+            w
+        }
+    }
+
+    pub fn refresh_bar_target(&mut self) {
+        let target_w = self.compute_target_bar_width();
+        self.bar_width.set_target(target_w);
+    }
+
     fn icon_pitch(&self) -> f32 {
         let gaps = self.slots.len().saturating_sub(1).max(1) as f32;
+        let tray_w = self.effective_tray_width();
+        let div_gap = if tray_w > 0.5 { DIVIDER_GAP } else { 0.0 };
         let available = DOCK_WINDOW_WIDTH - 24.0 - 2.0 * self.safe_pad_x()
-            - DIVIDER_GAP - TRAY_WIDTH - BASE_ICON_SIZE;
+            - div_gap - tray_w - BASE_ICON_SIZE;
         (available / gaps).min(BASE_ICON_SIZE + ICON_GAP)
     }
 
@@ -475,9 +531,14 @@ impl DockSpringRig {
             (slot_count as f32) * BASE_ICON_SIZE + ((slot_count - 1) as f32) * ICON_GAP
         };
         let pad_x = self.safe_pad_x();
-        let divider_gap = if slot_count == 0 { 0.0 } else { DIVIDER_GAP };
-        (pad_x * 2.0 + icons_total_w + divider_gap + TRAY_WIDTH)
-            .clamp(220.0, DOCK_WINDOW_WIDTH - 24.0)
+        let tray_w = self.effective_tray_width();
+        let divider_gap = if slot_count == 0 || tray_w <= 0.5 {
+            0.0
+        } else {
+            DIVIDER_GAP
+        };
+        (pad_x * 2.0 + icons_total_w + divider_gap + tray_w)
+            .clamp(120.0, DOCK_WINDOW_WIDTH - 24.0)
     }
 
     fn resolve_custom_icon(&self, exe_path: &str) -> Option<slint::Image> {
@@ -733,7 +794,7 @@ impl DockSpringRig {
             return;
         }
 
-        let (cx, _) = cursor.unwrap();
+        let Some((cx, _)) = cursor else { return; };
         let pitch = self.icon_pitch();
         let mut closest_idx = None;
         let mut closest_dist = f32::MAX;
@@ -749,7 +810,7 @@ impl DockSpringRig {
 
         self.hovered_idx = closest_idx;
         for (i, slot) in self.slots.iter_mut().enumerate() {
-            if Some(i) == closest_idx {
+            if Some(i) == closest_idx && self.magnify_enabled {
                 slot.scale.set_target(1.28);
             } else {
                 slot.scale.set_target(1.0);
@@ -871,7 +932,8 @@ impl DockSpringRig {
             });
         }
 
-        let tray_x = bar_x + bar_w - pad_x - TRAY_WIDTH;
+        let tray_width = self.effective_tray_width();
+        let tray_x = bar_x + bar_w - pad_x - tray_width;
 
         DockFrame {
             style_kind: self.style.index(),
@@ -883,6 +945,7 @@ impl DockSpringRig {
             radius_bottom: self.bar_radius_bottom.value.max(0.0),
             chamfer: self.bar_chamfer.value.max(0.0),
             tray_x,
+            tray_width,
             tooltip_visible,
             tooltip_text,
             tooltip_x,

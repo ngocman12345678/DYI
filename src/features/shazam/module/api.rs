@@ -9,8 +9,13 @@ use super::fingerprint::DecodedSignature;
 pub struct RecognizedTrack {
     pub title: String,
     pub artist: String,
+    pub album: String,
+    pub release_year: String,
     pub genre: String,
+    pub lyrics_snippet: String,
+    pub lyrics_time_label: String,
     pub shazam_url: String,
+    pub apple_music_url: String,
     pub cover_url: String,
     pub cover_rgba: Vec<u8>,
     pub cover_w: u32,
@@ -407,7 +412,8 @@ pub fn fetch_cover_rgba(_url: &str) -> Option<(Vec<u8>, u32, u32)> {
 }
 
 /// Extract track metadata from Shazam's JSON response (`track.title`, `track.subtitle`,
-/// `track.url`, `track.images.coverart`, `track.genres.primary`).
+/// `track.url`, `track.images.coverart`, `track.genres.primary`, `track.sections` SONG/LYRICS,
+/// `track.hub` Apple Music link, and `matches[0].offset`).
 pub fn parse_shazam_track_json(json: &str) -> Option<RecognizedTrack> {
     let track_obj = extract_object_for_key(json, "track")?;
     let title = extract_direct_string(track_obj, "title")?;
@@ -427,16 +433,226 @@ pub fn parse_shazam_track_json(json: &str) -> Option<RecognizedTrack> {
         .and_then(|g| extract_direct_string(g, "primary"))
         .unwrap_or_default();
 
+    let match_offset_secs = extract_array_for_key(json, "matches")
+        .and_then(|arr| split_top_level_objects(arr).into_iter().next())
+        .and_then(|m| extract_direct_number(m, "offset"))
+        .unwrap_or(0.0);
+    let lyrics_time_label = if match_offset_secs >= 1.0 {
+        let total = match_offset_secs.round() as u32;
+        format!("{:02}:{:02}", total / 60, total % 60)
+    } else {
+        String::new()
+    };
+
+    let mut album = String::new();
+    let mut release_year = String::new();
+    let mut lyrics_snippet = String::new();
+    if let Some(sections_arr) = extract_array_for_key(track_obj, "sections") {
+        for sec in split_top_level_objects(sections_arr) {
+            let sec_type = extract_direct_string(sec, "type").unwrap_or_default();
+            if sec_type.eq_ignore_ascii_case("SONG") {
+                if let Some(meta_arr) = extract_array_for_key(sec, "metadata") {
+                    for entry in split_top_level_objects(meta_arr) {
+                        let k = extract_direct_string(entry, "title").unwrap_or_default();
+                        let v = extract_direct_string(entry, "text").unwrap_or_default();
+                        if k.eq_ignore_ascii_case("Album") && album.is_empty() {
+                            album = v;
+                        } else if k.eq_ignore_ascii_case("Released") && release_year.is_empty() {
+                            release_year = v;
+                        }
+                    }
+                }
+            } else if sec_type.eq_ignore_ascii_case("LYRICS") && lyrics_snippet.is_empty() {
+                if let Some(text_arr) = extract_array_for_key(sec, "text") {
+                    let lines = extract_string_array(text_arr);
+                    let mut picked = Vec::new();
+                    for line in lines {
+                        let t = line.trim();
+                        if !t.is_empty() {
+                            picked.push(t.to_string());
+                            if picked.len() >= 2 || picked.iter().map(|s| s.len()).sum::<usize>() >= 52 {
+                                break;
+                            }
+                        }
+                    }
+                    if !picked.is_empty() {
+                        lyrics_snippet = picked.join(", ");
+                    }
+                }
+            }
+        }
+    }
+
+    let mut apple_music_url = String::new();
+    if let Some(hub) = extract_object_for_key(track_obj, "hub") {
+        if let Some(opts) = extract_array_for_key(hub, "options") {
+            for opt in split_top_level_objects(opts) {
+                if let Some(actions) = extract_array_for_key(opt, "actions") {
+                    for act in split_top_level_objects(actions) {
+                        if let Some(uri) = extract_direct_string(act, "uri") {
+                            if uri.starts_with("https://music.apple.com") {
+                                apple_music_url = uri;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if !apple_music_url.is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+
     Some(RecognizedTrack {
         title,
         artist,
+        album,
+        release_year,
         genre,
+        lyrics_snippet,
+        lyrics_time_label,
         shazam_url,
+        apple_music_url,
         cover_url,
         cover_rgba: Vec::new(),
         cover_w: 0,
         cover_h: 0,
     })
+}
+
+/// Find `"key": [ ... ]` at depth 1 inside a JSON object slice and return the `[ ... ]`.
+fn extract_array_for_key<'a>(obj: &'a str, target_key: &str) -> Option<&'a str> {
+    let bytes = obj.as_bytes();
+    let mut i = 0;
+    skip_ws(bytes, &mut i);
+    if bytes.get(i) != Some(&b'{') {
+        return None;
+    }
+    i += 1;
+
+    while i < bytes.len() {
+        skip_ws(bytes, &mut i);
+        if bytes.get(i) == Some(&b'}') {
+            return None;
+        }
+        let key = parse_json_string(bytes, &mut i)?;
+        skip_ws(bytes, &mut i);
+        if bytes.get(i) != Some(&b':') {
+            return None;
+        }
+        i += 1;
+        skip_ws(bytes, &mut i);
+
+        let val_start = i;
+        skip_json_value(bytes, &mut i)?;
+        let val_end = i;
+
+        if key == target_key && bytes.get(val_start) == Some(&b'[') {
+            return Some(&obj[val_start..val_end]);
+        }
+
+        skip_ws(bytes, &mut i);
+        if bytes.get(i) == Some(&b',') {
+            i += 1;
+        }
+    }
+    None
+}
+
+fn split_top_level_objects(arr: &str) -> Vec<&str> {
+    let bytes = arr.as_bytes();
+    let mut i = 0;
+    skip_ws(bytes, &mut i);
+    if bytes.get(i) != Some(&b'[') {
+        return Vec::new();
+    }
+    i += 1;
+    let mut out = Vec::new();
+    while i < bytes.len() {
+        skip_ws(bytes, &mut i);
+        if bytes.get(i) == Some(&b']') {
+            break;
+        }
+        let start = i;
+        if skip_json_value(bytes, &mut i).is_none() {
+            break;
+        }
+        if bytes.get(start) == Some(&b'{') {
+            out.push(&arr[start..i]);
+        }
+        skip_ws(bytes, &mut i);
+        if bytes.get(i) == Some(&b',') {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn extract_string_array(arr: &str) -> Vec<String> {
+    let bytes = arr.as_bytes();
+    let mut i = 0;
+    skip_ws(bytes, &mut i);
+    if bytes.get(i) != Some(&b'[') {
+        return Vec::new();
+    }
+    i += 1;
+    let mut out = Vec::new();
+    while i < bytes.len() {
+        skip_ws(bytes, &mut i);
+        if bytes.get(i) == Some(&b']') {
+            break;
+        }
+        if bytes.get(i) == Some(&b'"') {
+            if let Some(s) = parse_json_string(bytes, &mut i) {
+                out.push(s);
+            } else {
+                break;
+            }
+        } else if skip_json_value(bytes, &mut i).is_none() {
+            break;
+        }
+        skip_ws(bytes, &mut i);
+        if bytes.get(i) == Some(&b',') {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn extract_direct_number(obj: &str, target_key: &str) -> Option<f64> {
+    let bytes = obj.as_bytes();
+    let mut i = 0;
+    skip_ws(bytes, &mut i);
+    if bytes.get(i) != Some(&b'{') {
+        return None;
+    }
+    i += 1;
+
+    while i < bytes.len() {
+        skip_ws(bytes, &mut i);
+        if bytes.get(i) == Some(&b'}') {
+            return None;
+        }
+        let key = parse_json_string(bytes, &mut i)?;
+        skip_ws(bytes, &mut i);
+        if bytes.get(i) != Some(&b':') {
+            return None;
+        }
+        i += 1;
+        skip_ws(bytes, &mut i);
+
+        let start = i;
+        skip_json_value(bytes, &mut i)?;
+        if key == target_key {
+            return obj[start..i].trim().parse::<f64>().ok();
+        }
+        skip_ws(bytes, &mut i);
+        if bytes.get(i) == Some(&b',') {
+            i += 1;
+        }
+    }
+    None
 }
 
 /// Find `"key": { ... }` at depth 1 inside a JSON object slice and return the inner `{ ... }`.
@@ -641,7 +857,7 @@ mod tests {
     #[test]
     fn parses_shazam_track_response_with_unicode_and_nested_images() {
         let sample = r#"{
-            "matches": [{"id": "123"}],
+            "matches": [{"id": "123", "offset": 74.2}],
             "track": {
                 "layout": "5",
                 "title": "N\u01a1i N\u00e0y C\u00f3 Anh",
@@ -651,13 +867,36 @@ mod tests {
                     "coverart": "https://example.com/cover.jpg"
                 },
                 "genres": { "primary": "V-Pop" },
+                "hub": {
+                    "options": [{
+                        "actions": [{"uri": "https://music.apple.com/us/album/test/123"}]
+                    }]
+                },
+                "sections": [
+                    {
+                        "type": "SONG",
+                        "metadata": [
+                            {"title": "Album", "text": "m-tp M-TP"},
+                            {"title": "Released", "text": "2017"}
+                        ]
+                    },
+                    {
+                        "type": "LYRICS",
+                        "text": ["", "Em là ai từ đâu bước đến nơi đây", "Dịu dàng pha sắc nắng"]
+                    }
+                ],
                 "url": "https://www.shazam.com/track/123"
             }
         }"#;
         let track = parse_shazam_track_json(sample).expect("should parse track");
         assert_eq!(track.title, "Nơi Này Có Anh");
         assert_eq!(track.artist, "Sơn Tùng M-TP");
+        assert_eq!(track.album, "m-tp M-TP");
+        assert_eq!(track.release_year, "2017");
         assert_eq!(track.genre, "V-Pop");
+        assert_eq!(track.lyrics_time_label, "01:14");
+        assert!(track.lyrics_snippet.contains("Em là ai"));
+        assert_eq!(track.apple_music_url, "https://music.apple.com/us/album/test/123");
         assert_eq!(track.cover_url, "https://example.com/cover.jpg");
         assert_eq!(track.shazam_url, "https://www.shazam.com/track/123");
     }

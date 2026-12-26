@@ -33,11 +33,14 @@ pub struct AriaTask {
     pub save_dir: String,
     pub total_bytes: u64,
     pub completed_bytes: u64,
+    pub upload_bytes: u64,
     pub download_speed: u64,
     pub upload_speed: u64,
     pub peers: u32,
     pub seeders: u32,
+    pub is_seeding: bool,
     pub file_path: String,
+    pub first_uri: String,
     pub error_message: String,
     pub is_metadata_stub: bool,
     pub followed_by: Option<String>,
@@ -46,7 +49,7 @@ pub struct AriaTask {
 
 impl AriaTask {
     pub fn progress_ratio(&self) -> f32 {
-        if self.status == "complete" {
+        if self.status == "complete" || self.is_seeding {
             return 1.0;
         }
         if self.total_bytes == 0 {
@@ -55,8 +58,19 @@ impl AriaTask {
         (self.completed_bytes as f64 / self.total_bytes as f64).clamp(0.0, 1.0) as f32
     }
 
+    pub fn share_ratio(&self) -> f32 {
+        if self.total_bytes == 0 {
+            return 0.0;
+        }
+        (self.upload_bytes as f64 / self.total_bytes as f64) as f32
+    }
+
     pub fn is_active(&self) -> bool {
         self.status == "active"
+    }
+
+    pub fn is_downloading(&self) -> bool {
+        self.status == "active" && !self.is_seeding
     }
 
     pub fn is_paused(&self) -> bool {
@@ -69,7 +83,7 @@ impl AriaTask {
 }
 
 /// Compact key projection for aria2 `tellActive`/`tellWaiting`/`tellStopped` (omits huge `bitfield`).
-pub const ARIA_TASK_KEYS_JSON: &str = r#"["gid","status","totalLength","completedLength","downloadSpeed","uploadSpeed","connections","numSeeders","dir","infoHash","errorMessage","followedBy","bittorrent","files"]"#;
+pub const ARIA_TASK_KEYS_JSON: &str = r#"["gid","status","totalLength","completedLength","uploadLength","downloadSpeed","uploadSpeed","connections","numSeeders","seeder","dir","infoHash","errorMessage","followedBy","bittorrent","files"]"#;
 const MAX_RPC_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Send a JSON-RPC 2.0 POST request to local `aria2c` on `127.0.0.1:{port}/jsonrpc`.
@@ -276,6 +290,9 @@ fn parse_aria_task_object(obj: &str) -> Option<AriaTask> {
     let completed_bytes = extract_direct_string(obj, "completedLength")
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(0);
+    let upload_bytes = extract_direct_string(obj, "uploadLength")
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
     let download_speed = extract_direct_string(obj, "downloadSpeed")
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(0);
@@ -288,6 +305,9 @@ fn parse_aria_task_object(obj: &str) -> Option<AriaTask> {
     let seeders = extract_direct_string(obj, "numSeeders")
         .and_then(|s| s.parse::<u32>().ok())
         .unwrap_or(0);
+    let is_seeding = extract_direct_string(obj, "seeder")
+        .map(|s| s.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
     let error_message = extract_direct_string(obj, "errorMessage").unwrap_or_default();
 
     // If a stopped magnet-metadata download has `followedBy`, capture its child GID & hide stub
@@ -362,11 +382,14 @@ fn parse_aria_task_object(obj: &str) -> Option<AriaTask> {
         save_dir,
         total_bytes,
         completed_bytes,
+        upload_bytes,
         download_speed,
         upload_speed,
         peers,
         seeders,
+        is_seeding,
         file_path,
+        first_uri,
         error_message,
         is_metadata_stub,
         followed_by,

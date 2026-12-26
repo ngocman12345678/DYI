@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2021"
 description = "Pure Rust + Slint Dynamic Island Motion & Shape Laboratory"
 
+[features]
+live-preview = ["slint/live-preview"]
+
 [dependencies]
 # Enable SVG decoding for the standalone Slint software renderer.
 i-slint-core = { version = "=1.19.1", default-features = false, features = ["svg", "image-decoders"] }
@@ -51,7 +54,8 @@ windows = { version = "0.58", features = [
 ] }
 
 [profile.dev]
-opt-level = 2
+opt-level = 0
+debug = 0
 
 [profile.dev.package."*"]
 opt-level = 3

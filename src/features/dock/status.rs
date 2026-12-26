@@ -50,12 +50,12 @@ impl Network {
     // Corresponds to the network-images list in dock.slint.
     fn display(self) -> (i32, String) {
         match self {
-            Self::Offline => (0, "Offline".into()),
-            Self::Limited => (1, "Limited connection".into()),
+            Self::Offline => (0, "Ngoại tuyến".into()),
+            Self::Limited => (1, "Mạng hạn chế".into()),
             Self::Ethernet => (2, "Ethernet".into()),
-            Self::Other => (3, "Connected".into()),
-            Self::Unknown => (4, "Network unavailable".into()),
-            Self::Wifi(None) => (5, "Wi-Fi connected".into()),
+            Self::Other => (3, "Đã kết nối".into()),
+            Self::Unknown => (4, "Không rõ mạng".into()),
+            Self::Wifi(None) => (5, "Wi-Fi".into()),
             Self::Wifi(Some(bars)) => (6 + i32::from(bars), format!("Wi-Fi {bars}/5")),
         }
     }
@@ -99,12 +99,13 @@ impl Status {
         let (icon, network) = self.network.display();
         let (percent, muted, sound) = match self.volume {
             Some(Volume { percent, muted }) => {
-                let label = if muted { "Muted" } else { "Volume" };
+                let label = if muted { "Tắt tiếng" } else { "Âm lượng" };
                 (i32::from(percent), muted, format!("{label} {percent}%"))
             }
-            None => (-1, false, "Audio unavailable".into()),
+            None => (-1, false, "Không có âm thanh".into()),
         };
         dock.set_network_icon(icon);
+        dock.set_network_label(network.clone().into());
         dock.set_volume_percent(percent);
         dock.set_volume_muted(muted);
         dock.set_quick_status(format!("{network} · {sound}").into());
@@ -139,7 +140,9 @@ impl TrayMonitor {
                         volume: endpoint.as_ref().and_then(volume),
                     };
                     if last != Some(status) {
-                        *slot.lock().unwrap() = Some(status);
+                        if let Ok(mut g) = slot.lock() {
+                            *g = Some(status);
+                        }
                         last = Some(status);
                     }
                     drop(slot);
@@ -153,7 +156,7 @@ impl TrayMonitor {
     }
 
     pub fn sync(&self, dock: &crate::DockWindow) {
-        let pending = self.0.lock().unwrap().take();
+        let pending = self.0.lock().ok().and_then(|mut g| g.take());
         if let Some(status) = pending {
             status.apply(dock);
         }

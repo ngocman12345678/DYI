@@ -1,11 +1,14 @@
+import { Icons, IconLabel } from "shared/icons.slint";
 import { Theme } from "shared/theme.slint";
-import { MiniChip } from "shared/components.slint";
 
 export global AutoclickState {
     in property <bool> running: false;
     in property <int> count: 0;
     in-out property <int> interval-ms: 100;
+    in-out property <int> cps-num: 10;
     in-out property <int> button: 0;      // 0=Left, 1=Right, 2=Middle
+    in-out property <int> click-mode: 0;  // 0=Đơn, 1=Đúp 2×, 2=Giữ
+    in-out property <int> repeat-limit: 0; // 0=Vô hạn, 500=500 lần
     in-out property <bool> jitter: true;
     in-out property <int> hotkey: 0;      // 0=F6, 1=F7, 2=F8
     in property <string> hotkey-label: "F6";
@@ -14,105 +17,440 @@ export global AutoclickState {
     callback toggle();
     callback set-interval(int);
     callback set-button(int);
+    callback set-click-mode(int);
+    callback toggle-repeat-limit();
     callback toggle-jitter();
     callback set-hotkey(int);
 }
 
+// Pill button matching 04 · Auto Click (page_55) Monochrome presets
+component AcPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> solid-active: true;
+    callback clicked;
+
+    height: 22px;
+    border-radius: 11px;
+    background: root.active
+        ? (root.solid-active ? #ffffff : #ffffff1f)
+        : (ta.has-hover ? Theme.chip-hover : #ffffff0d);
+    border-width: (root.active && root.solid-active) ? 0px : 1px;
+    border-color: root.active ? #ffffff2e : #ffffff14;
+
+    Text {
+        text: root.label;
+        color: root.active
+            ? (root.solid-active ? #040405 : Theme.text-primary)
+            : Theme.text-secondary;
+        font-size: 9.5px;
+        font-weight: root.active ? 700 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// ─── COLLAPSED PILL (matches 04 · Auto Click page_55 State=Collapsed) ───
 export component AutoclickCollapsed inherits HorizontalLayout {
     in property <float> split-left: 0.0;
     in property <float> split-right: 0.0;
 
     spacing: 8px;
+    alignment: space-between;
 
-    Rectangle {
-        width: 8px; height: 8px;
-        y: (parent.height - self.height) * 0.5;
-        border-radius: 4px;
-        background: AutoclickState.running ? #f59e0b : #64748b;
-    }
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        spacing: 7px;
 
-    Text {
-        text: AutoclickState.running ? "CLICKING" : "AUTOCLICK";
-        color: AutoclickState.running ? #fbbf24 : #e2e8f0;
-        font-size: 12px; font-weight: 750;
-        vertical-alignment: center;
-    }
+        if root.split-left < 0.4: Image {
+            width: 16.5px;
+            height: 16.5px;
+            y: (parent.height - self.height) * 0.5;
+            source: Icons.pointer-click;
+            colorize: Theme.text-primary;
+            image-fit: contain;
+        }
 
-    if root.split-left < 0.4: Text {
-        text: AutoclickState.cps-text;
-        color: #94a3b8; font-size: 11.5px; font-weight: 600;
-        vertical-alignment: center;
-    }
+        Rectangle {
+            width: 5px;
+            height: 5px;
+            y: (parent.height - self.height) * 0.5;
+            border-radius: 2.5px;
+            background: AutoclickState.running ? #ffffff : #71717a;
+        }
 
-    Rectangle { horizontal-stretch: 1; }
-
-    if root.split-right < 0.4 && AutoclickState.running: Text {
-        text: "#" + AutoclickState.count;
-        color: #f8fafc; font-size: 13px; font-weight: 700;
-        vertical-alignment: center;
+        Text {
+            min-width: 0px;
+            horizontal-stretch: 1;
+            text: AutoclickState.running
+                ? ("Đang chạy · " + AutoclickState.cps-num + " CPS · #" + AutoclickState.count)
+                : ("Auto Click · " + AutoclickState.cps-num + " CPS");
+            color: AutoclickState.running ? Theme.text-primary : Theme.text-secondary;
+            font-size: 11.5px;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
     }
 
     if root.split-right < 0.4: Rectangle {
-        width: 28px; height: 19px;
+        height: 22px;
         y: (parent.height - self.height) * 0.5;
-        border-radius: 5px;
-        background: #ffffff18;
+        border-radius: 11px;
+        background: Theme.is-glass ? Theme.chip-bg : #ffffff14;
 
-        Text {
-            text: AutoclickState.hotkey-label;
-            color: #cbd5e1; font-size: 10px; font-weight: 700;
-            horizontal-alignment: center; vertical-alignment: center;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 9px;
+            spacing: 4px;
+            alignment: center;
+
+            Image {
+                width: 12px;
+                height: 12px;
+                y: (parent.height - self.height) * 0.5;
+                source: AutoclickState.running ? Icons.stop : Icons.play;
+                colorize: Theme.text-primary;
+                image-fit: contain;
+            }
+
+            Text {
+                text: AutoclickState.hotkey-label + (AutoclickState.running ? " · Dừng" : " · Bật");
+                color: Theme.text-primary;
+                font-size: 10.5px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
         }
     }
 }
 
+// ─── EXPANDED PANEL (matches 04 · Auto Click page_55 State=Expanded) ───
 export component AutoclickExpanded inherits VerticalLayout {
-    spacing: 9px;
+    in property <length> card-radius: 14px;
+    spacing: 7px;
 
+    // Row 1: Two Monochrome Cards (TỐC ĐỘ CLICK · CHUỘT & KIỂU)
     HorizontalLayout {
-        height: 36px;
-        spacing: 10px;
+        vertical-stretch: 1;
+        spacing: 8px;
 
+        // Left Card: Tốc độ (CPS)
         Rectangle {
             horizontal-stretch: 1;
-            border-radius: 10px;
-            background: AutoclickState.running ? #f59e0b22 : Theme.card-bg;
+            border-radius: root.card-radius;
+            background: Theme.is-glass ? Theme.card-bg : #ffffff0d;
             border-width: 1px;
-            border-color: AutoclickState.running ? #f59e0b55 : Theme.card-border;
+            border-color: Theme.is-glass ? Theme.card-border : #ffffff12;
+            clip: true;
 
-            HorizontalLayout {
-                padding-left: 12px; padding-right: 12px; spacing: 8px;
+            VerticalLayout {
+                padding-left: 11px;
+                padding-right: 11px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 6px;
 
-                Rectangle {
-                    width: 8px; height: 8px;
-                    y: (parent.height - self.height) * 0.5;
-                    border-radius: 4px;
-                    background: AutoclickState.running ? #f59e0b : #475569;
+                // Header: ● TỐC ĐỘ CLICK    40 ms/lần
+                HorizontalLayout {
+                    height: 14px;
+                    spacing: 5px;
+
+                    HorizontalLayout {
+                        spacing: 5px;
+                        alignment: start;
+                        Rectangle {
+                            width: 5px; height: 5px;
+                            y: (parent.height - self.height) * 0.5;
+                            border-radius: 2.5px;
+                            background: #ffffff;
+                        }
+                        Text {
+                            text: "TỐC ĐỘ CLICK";
+                            color: Theme.text-primary;
+                            font-size: 9.5px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    Text {
+                        text: AutoclickState.interval-ms + " ms/lần";
+                        color: Theme.text-secondary;
+                        font-size: 9.5px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
                 }
 
-                Text {
-                    text: AutoclickState.running
-                        ? "CLICKING · #" + AutoclickState.count
-                        : "READY · " + AutoclickState.interval-ms + "ms (" + AutoclickState.cps-text + ")";
-                    color: AutoclickState.running ? #fcd34d : #e2e8f0;
-                    font-size: 12.5px; font-weight: 700;
-                    vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                // Value: 25 CPS    Tối đa 100
+                HorizontalLayout {
+                    height: 24px;
+                    spacing: 5px;
+
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        Text {
+                            text: AutoclickState.cps-num;
+                            color: Theme.text-primary;
+                            font-size: 20px;
+                            font-weight: 700;
+                            vertical-alignment: bottom;
+                        }
+                        Text {
+                            text: "CPS";
+                            color: Theme.text-secondary;
+                            font-size: 10.5px;
+                            font-weight: 600;
+                            vertical-alignment: bottom;
+                        }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    Text {
+                        text: "Tối đa 100";
+                        color: Theme.text-muted;
+                        font-size: 9.5px;
+                        font-weight: 400;
+                        vertical-alignment: bottom;
+                    }
+                }
+
+                // Speed Track (draggable 1..100 CPS)
+                ac-track := Rectangle {
+                    height: 12px;
+                    background: transparent;
+                    property <float> ratio: clamp(AutoclickState.cps-num / 100.0, 0.02, 1.0);
+
+                    Rectangle {
+                        y: (parent.height - self.height) * 0.5;
+                        width: parent.width;
+                        height: 5px;
+                        border-radius: 2.5px;
+                        background: Theme.is-glass ? Theme.slider-track : #ffffff1f;
+                        clip: true;
+
+                        Rectangle {
+                            x: 0px; y: 0px;
+                            width: parent.width * ac-track.ratio;
+                            height: parent.height;
+                            border-radius: 2.5px;
+                            background: #ffffff;
+                        }
+                    }
+
+                    ac-sl-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        pointer-event(ev) => {
+                            if (self.pressed || ev.kind == PointerEventKind.down) {
+                                let r = clamp(self.mouse-x / max(1px, ac-track.width), 0.02, 1.0);
+                                let cps = max(2.0, round(r * 100.0));
+                                AutoclickState.set-interval(round(1000.0 / cps));
+                            }
+                        }
+                        moved => {
+                            if (self.pressed) {
+                                let r = clamp(self.mouse-x / max(1px, ac-track.width), 0.02, 1.0);
+                                let cps = max(2.0, round(r * 100.0));
+                                AutoclickState.set-interval(round(1000.0 / cps));
+                            }
+                        }
+                    }
+                }
+
+                // Presets: 10 · 25 · 50 · 100
+                HorizontalLayout {
+                    height: 22px;
+                    spacing: 4px;
+
+                    AcPill { horizontal-stretch: 1; label: "10"; active: AutoclickState.interval-ms == 100; clicked => { AutoclickState.set-interval(100); } }
+                    AcPill { horizontal-stretch: 1; label: "25"; active: AutoclickState.interval-ms == 40; clicked => { AutoclickState.set-interval(40); } }
+                    AcPill { horizontal-stretch: 1; label: "50"; active: AutoclickState.interval-ms == 20; clicked => { AutoclickState.set-interval(20); } }
+                    AcPill { horizontal-stretch: 1; label: "100"; active: AutoclickState.interval-ms == 10; clicked => { AutoclickState.set-interval(10); } }
                 }
             }
         }
 
+        // Right Card: Chuột & Kiểu click
         Rectangle {
-            width: 118px;
-            border-radius: 10px;
-            background: AutoclickState.running
-                ? (ac-btn-ta.has-hover ? #dc2626 : #ef4444)
-                : (ac-btn-ta.has-hover ? #ffffff : #e2e8f0);
+            horizontal-stretch: 1;
+            border-radius: root.card-radius;
+            background: Theme.is-glass ? Theme.card-bg : #ffffff0d;
+            border-width: 1px;
+            border-color: Theme.is-glass ? Theme.card-border : #ffffff12;
+            clip: true;
+
+            VerticalLayout {
+                padding-left: 11px;
+                padding-right: 11px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 6px;
+
+                // Header: CHUỘT & KIỂU    Trái · Đơn
+                HorizontalLayout {
+                    height: 14px;
+                    spacing: 5px;
+
+                    Text {
+                        text: "CHUỘT & KIỂU";
+                        color: Theme.text-secondary;
+                        font-size: 9.5px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    Text {
+                        text: (AutoclickState.button == 0 ? "Trái" : (AutoclickState.button == 1 ? "Phải" : "Giữa"))
+                            + " · "
+                            + (AutoclickState.click-mode == 0 ? "Đơn" : (AutoclickState.click-mode == 1 ? "Đúp 2×" : "Giữ"));
+                        color: Theme.text-primary;
+                        font-size: 9.5px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // Mouse Buttons: Trái · Giữa · Phải
+                HorizontalLayout {
+                    height: 22px;
+                    spacing: 4px;
+
+                    AcPill { horizontal-stretch: 1; label: "Trái"; active: AutoclickState.button == 0; clicked => { AutoclickState.set-button(0); } }
+                    AcPill { horizontal-stretch: 1; label: "Giữa"; active: AutoclickState.button == 2; clicked => { AutoclickState.set-button(2); } }
+                    AcPill { horizontal-stretch: 1; label: "Phải"; active: AutoclickState.button == 1; clicked => { AutoclickState.set-button(1); } }
+                }
+
+                // Click Type: Đơn · Đúp 2× · Giữ
+                HorizontalLayout {
+                    height: 22px;
+                    spacing: 4px;
+
+                    AcPill { horizontal-stretch: 1; label: "Đơn"; active: AutoclickState.click-mode == 0; solid-active: false; clicked => { AutoclickState.set-click-mode(0); } }
+                    AcPill { horizontal-stretch: 1; label: "Đúp 2×"; active: AutoclickState.click-mode == 1; solid-active: false; clicked => { AutoclickState.set-click-mode(1); } }
+                    AcPill { horizontal-stretch: 1; label: "Giữ"; active: AutoclickState.click-mode == 2; solid-active: false; clicked => { AutoclickState.set-click-mode(2); } }
+                }
+
+                // Jitter toggle row (matches meta_22)
+                Rectangle {
+                    height: 18px;
+                    border-radius: 6px;
+                    background: jit-ta.has-hover ? Theme.tab-chip-hover : transparent;
+
+                    HorizontalLayout {
+                        padding-left: 2px;
+                        padding-right: 2px;
+                        spacing: 4px;
+
+                        Text {
+                            text: "Ngẫu nhiên ±5 ms";
+                            color: Theme.text-muted;
+                            font-size: 9.5px;
+                            font-weight: 400;
+                            vertical-alignment: center;
+                        }
+
+                        Rectangle { horizontal-stretch: 1; }
+
+                        Text {
+                            text: AutoclickState.jitter ? "Đang bật" : "Đang tắt";
+                            color: AutoclickState.jitter ? Theme.text-primary : Theme.text-muted;
+                            font-size: 9.5px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    jit-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { AutoclickState.toggle-jitter(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Row 2: Bottom Actions (Phím: F6 · Giới hạn lặp · Bắt đầu/Dừng)
+    HorizontalLayout {
+        height: 32px;
+        spacing: 7px;
+
+        // Cycle Hotkey F6 -> F7 -> F8
+        Rectangle {
+            width: 82px;
+            height: 32px;
+            border-radius: 16px;
+            background: hk-ta.has-hover ? Theme.chip-hover : #ffffff12;
 
             Text {
-                text: (AutoclickState.running ? "Stop (" : "Start (") + AutoclickState.hotkey-label + ")";
-                color: AutoclickState.running ? #ffffff : #090a0d;
-                font-size: 12.5px; font-weight: 750;
-                horizontal-alignment: center; vertical-alignment: center;
+                text: "Phím: " + AutoclickState.hotkey-label;
+                color: Theme.text-primary;
+                font-size: 11px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            hk-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AutoclickState.set-hotkey(mod(AutoclickState.hotkey + 1, 3)); }
+            }
+        }
+
+        // Repeat Limit Toggle (Vô hạn / 500 lần) or live count while running
+        Rectangle {
+            width: 114px;
+            height: 32px;
+            border-radius: 16px;
+            background: lim-ta.has-hover ? Theme.chip-hover : #ffffff12;
+
+            Text {
+                text: AutoclickState.running
+                    ? ("Đã click: " + AutoclickState.count)
+                    : (AutoclickState.repeat-limit > 0 ? "Giới hạn: 500" : "Lặp: Vô hạn");
+                color: Theme.text-primary;
+                font-size: 11px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            lim-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AutoclickState.toggle-repeat-limit(); }
+            }
+        }
+
+        // Primary Start / Stop Button
+        Rectangle {
+            horizontal-stretch: 1;
+            height: 32px;
+            border-radius: 16px;
+            background: AutoclickState.running
+                ? (ac-btn-ta.has-hover ? #dc2626 : #ef4444)
+                : (ac-btn-ta.has-hover ? #e4e4e7 : #ffffff);
+
+            IconLabel {
+                icon: AutoclickState.running ? Icons.stop : Icons.play;
+                text: AutoclickState.running
+                    ? ("Dừng (" + AutoclickState.hotkey-label + ")")
+                    : ("Bắt đầu (" + AutoclickState.hotkey-label + ")");
+                tint: AutoclickState.running ? #ffffff : #040405;
+                font-size: 11.5px;
+                font-weight: 700;
+                icon-size: 14.5px;
             }
 
             ac-btn-ta := TouchArea {
@@ -120,81 +458,5 @@ export component AutoclickExpanded inherits VerticalLayout {
                 clicked => { AutoclickState.toggle(); }
             }
         }
-    }
-
-    VerticalLayout {
-        spacing: 6px;
-
-        HorizontalLayout {
-            spacing: 6px;
-            Text { text: "SPEED"; color: Theme.text-dim; font-size: 10.5px; font-weight: 700; vertical-alignment: center; width: 44px; }
-            MiniChip { label: "10ms"; active: AutoclickState.interval-ms == 10; horizontal-stretch: 1; clicked => { AutoclickState.set-interval(10); } }
-            MiniChip { label: "25ms"; active: AutoclickState.interval-ms == 25; horizontal-stretch: 1; clicked => { AutoclickState.set-interval(25); } }
-            MiniChip { label: "50ms"; active: AutoclickState.interval-ms == 50; horizontal-stretch: 1; clicked => { AutoclickState.set-interval(50); } }
-            MiniChip { label: "100ms"; active: AutoclickState.interval-ms == 100; horizontal-stretch: 1; clicked => { AutoclickState.set-interval(100); } }
-            MiniChip { label: "250ms"; active: AutoclickState.interval-ms == 250; horizontal-stretch: 1; clicked => { AutoclickState.set-interval(250); } }
-        }
-
-        ac-track := Rectangle {
-            height: 14px;
-            background: transparent;
-            property <float> ratio: clamp((AutoclickState.interval-ms - 10.0) / 490.0, 0.0, 1.0);
-
-            Rectangle {
-                y: 4px; width: parent.width; height: 6px; border-radius: 3px; background: #ffffff18;
-                Rectangle {
-                    x: 0px; y: 0px;
-                    width: parent.width * ac-track.ratio;
-                    height: parent.height;
-                    border-radius: 3px;
-                    background: AutoclickState.running ? #f59e0b : #e2e8f0;
-                }
-            }
-
-            Rectangle {
-                x: clamp(parent.width * ac-track.ratio - 6px, 0px, parent.width - 12px);
-                y: 1px; width: 12px; height: 12px; border-radius: 6px; background: #f8fafc;
-            }
-
-            ac-sl-ta := TouchArea {
-                mouse-cursor: pointer;
-                pointer-event(ev) => {
-                    if (self.pressed || ev.kind == PointerEventKind.down) {
-                        let r = clamp(self.mouse-x / max(1px, ac-track.width), 0.0, 1.0);
-                        AutoclickState.set-interval(round(10.0 + r * 490.0));
-                    }
-                }
-                moved => {
-                    if (self.pressed) {
-                        let r = clamp(self.mouse-x / max(1px, ac-track.width), 0.0, 1.0);
-                        AutoclickState.set-interval(round(10.0 + r * 490.0));
-                    }
-                }
-            }
-        }
-    }
-
-    HorizontalLayout {
-        spacing: 6px;
-
-        MiniChip { label: "Left"; active: AutoclickState.button == 0; width: 46px; clicked => { AutoclickState.set-button(0); } }
-        MiniChip { label: "Right"; active: AutoclickState.button == 1; width: 48px; clicked => { AutoclickState.set-button(1); } }
-        MiniChip { label: "Mid"; active: AutoclickState.button == 2; width: 40px; clicked => { AutoclickState.set-button(2); } }
-
-        Rectangle { width: 1px; height: 18px; y: 4px; background: #ffffff16; }
-
-        MiniChip {
-            label: AutoclickState.jitter ? "Jitter: ON" : "Jitter: OFF";
-            active: AutoclickState.jitter;
-            active-bg: #10b98133;
-            horizontal-stretch: 1;
-            clicked => { AutoclickState.toggle-jitter(); }
-        }
-
-        Rectangle { width: 1px; height: 18px; y: 4px; background: #ffffff16; }
-
-        MiniChip { label: "F6"; active: AutoclickState.hotkey == 0; width: 34px; clicked => { AutoclickState.set-hotkey(0); } }
-        MiniChip { label: "F7"; active: AutoclickState.hotkey == 1; width: 34px; clicked => { AutoclickState.set-hotkey(1); } }
-        MiniChip { label: "F8"; active: AutoclickState.hotkey == 2; width: 34px; clicked => { AutoclickState.set-hotkey(2); } }
     }
 }

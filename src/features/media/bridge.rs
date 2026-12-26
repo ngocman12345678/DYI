@@ -9,7 +9,7 @@ use crate::{DyiLabWindow, MediaState, WIN_DYI};
 use super::module::meter::MediaAudioMeter;
 use super::module::{format_mm_ss, MediaCommand, MediaController};
 
-type MediaUiKey = (bool, bool, String, String, i32, i32, u64);
+type MediaUiKey = (bool, bool, String, String, String, i32, i32, i32, bool, u64);
 
 pub struct MediaBridge {
     ctrl: Rc<MediaController>,
@@ -45,6 +45,32 @@ impl MediaBridge {
             let c = ctrl.clone();
             s.on_seek(move |r| c.send(MediaCommand::SeekRatio(r)));
         }
+        {
+            let c = ctrl.clone();
+            let ui_weak = ui.as_weak();
+            s.on_set_volume(move |r| {
+                let pct = (r.clamp(0.0, 1.0) * 100.0).round() as i32;
+                if let Some(u) = ui_weak.upgrade() {
+                    let st = u.global::<MediaState>();
+                    st.set_volume_pct(pct);
+                    if pct > 0 {
+                        st.set_volume_muted(false);
+                    }
+                }
+                c.send(MediaCommand::SetVolume(r));
+            });
+        }
+        {
+            let c = ctrl.clone();
+            let ui_weak = ui.as_weak();
+            s.on_toggle_mute(move || {
+                if let Some(u) = ui_weak.upgrade() {
+                    let st = u.global::<MediaState>();
+                    st.set_volume_muted(!st.get_volume_muted());
+                }
+                c.send(MediaCommand::ToggleMute);
+            });
+        }
 
         Self {
             ctrl,
@@ -52,7 +78,18 @@ impl MediaBridge {
             is_playing: Cell::new(false),
             last_rev: Cell::new(0),
             cover_ver: Cell::new(u64::MAX),
-            last_key: RefCell::new((false, false, String::new(), String::new(), -1, -1, u64::MAX)),
+            last_key: RefCell::new((
+                false,
+                false,
+                String::new(),
+                String::new(),
+                String::new(),
+                -1,
+                -1,
+                -1,
+                false,
+                u64::MAX,
+            )),
             smooth_bars: RefCell::new([0.18; 4]),
             last_sent_bars: RefCell::new([0.18; 4]),
             wave_accum: Cell::new(0.0),
@@ -84,18 +121,24 @@ impl MediaBridge {
         let key = (
             snap.has_session,
             snap.is_playing,
+            snap.source_app.clone(),
             snap.title.clone(),
             snap.artist.clone(),
             snap.position_sec as i32,
             snap.duration_sec as i32,
+            snap.volume_pct,
+            snap.volume_muted,
             snap.cover_version,
         );
         if *self.last_key.borrow() != key {
             *self.last_key.borrow_mut() = key;
             s.set_has_session(snap.has_session);
             s.set_playing(snap.is_playing);
+            s.set_source_app(snap.source_app.into());
             s.set_title(snap.title.into());
             s.set_artist(snap.artist.into());
+            s.set_volume_pct(snap.volume_pct);
+            s.set_volume_muted(snap.volume_muted);
             let (r, g, b) = snap.accent_rgb;
             s.set_accent(Color::from_rgb_u8(r, g, b));
             let progress = if snap.duration_sec > 0.5 {

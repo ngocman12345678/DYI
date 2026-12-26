@@ -797,6 +797,61 @@ pub fn pick_any_file_dialog() -> Option<String> {
     pick_file_with_filter("All Files (*.*)\0*.*\0\0", "Select File\0")
 }
 
+/// Open the modern Windows multi-file picker dialog for video/audio media files.
+pub fn pick_media_files_dialog() -> Vec<String> {
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::{
+        FileOpenDialog, IFileOpenDialog, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST,
+        FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH,
+    };
+
+    unsafe {
+        let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let res = (|| -> Vec<String> {
+            let Ok(dialog) =
+                CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
+            else {
+                return Vec::new();
+            };
+            if let Ok(opts) = dialog.GetOptions() {
+                let _ = dialog.SetOptions(
+                    opts | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST,
+                );
+            }
+            let title: Vec<u16> = "Chọn video hoặc audio (FFmpeg)\0".encode_utf16().collect();
+            let _ = dialog.SetTitle(windows::core::PCWSTR(title.as_ptr()));
+            if dialog.Show(None).is_err() {
+                return Vec::new();
+            }
+            let Ok(items) = dialog.GetResults() else {
+                return Vec::new();
+            };
+            let count = items.GetCount().unwrap_or(0);
+            let mut out = Vec::with_capacity(count as usize);
+            for idx in 0..count {
+                if let Ok(item) = items.GetItemAt(idx) {
+                    if let Ok(pwstr) = item.GetDisplayName(SIGDN_FILESYSPATH) {
+                        if let Ok(path) = pwstr.to_string() {
+                            if !path.is_empty() {
+                                out.push(path);
+                            }
+                        }
+                        CoTaskMemFree(Some(pwstr.0 as *const _));
+                    }
+                }
+            }
+            out
+        })();
+        if com_ok {
+            CoUninitialize();
+        }
+        res
+    }
+}
+
 pub fn pick_torrent_file_dialog() -> Option<String> {
     pick_file_with_filter(
         "Torrent Files (*.torrent)\0*.torrent\0All Files (*.*)\0*.*\0\0",
@@ -891,6 +946,15 @@ pub fn open_file_location_native(exe_path: &str) {
     }
     let _ = std::process::Command::new("explorer")
         .arg(format!("/select,{}", exe_path))
+        .spawn();
+}
+
+pub fn open_file_default_native(file_path: &str) {
+    if file_path.trim().is_empty() {
+        return;
+    }
+    let _ = std::process::Command::new("explorer")
+        .arg(file_path)
         .spawn();
 }
 

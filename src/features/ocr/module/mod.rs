@@ -53,27 +53,55 @@ impl TargetLang {
             Self::Zh => "ZH",
         }
     }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Vi => "Tiếng Việt",
+            Self::En => "English",
+            Self::Ja => "日本語",
+            Self::Zh => "中文",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Vi => Self::En,
+            Self::En => Self::Ja,
+            Self::Ja => Self::Zh,
+            Self::Zh => Self::Vi,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
 pub enum OcrCommand {
-    ToggleLive,
-    SnipAndTranslate,
-    TranslateClipboard,
+    ScanRegion,
+    StopRegion,
+    ToggleOverlayHidden,
     SetTargetLang(TargetLang),
     SetOfflineMode(bool),
+    Shutdown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OcrSnapshot {
     pub is_busy: bool,
     pub live: bool,
+    pub paused: bool,
+    pub overlay_hidden: bool,
     pub offline_mode: bool,
     pub engine_label: String,
     pub status_text: String,
+    pub has_error: bool,
+    pub error_title: String,
+    pub error_detail: String,
     pub original_text: String,
     pub translated_text: String,
     pub target_lang: TargetLang,
+    pub region_w: i32,
+    pub region_h: i32,
+    pub latency_ms: u32,
+    pub block_count: u32,
     pub result_version: u64,
 }
 
@@ -82,12 +110,21 @@ impl Default for OcrSnapshot {
         Self {
             is_busy: false,
             live: false,
+            paused: false,
+            overlay_hidden: false,
             offline_mode: false,
             engine_label: "Google".to_string(),
-            status_text: "Alt+T for live game translation · Snip for one capture".to_string(),
+            status_text: "Nhấn Alt + T để quét vùng và dịch realtime".to_string(),
+            has_error: false,
+            error_title: String::new(),
+            error_detail: String::new(),
             original_text: String::new(),
             translated_text: String::new(),
             target_lang: TargetLang::Vi,
+            region_w: 0,
+            region_h: 0,
+            latency_ms: 0,
+            block_count: 0,
             result_version: 0,
         }
     }
@@ -153,7 +190,22 @@ pub(super) fn translate_dispatch(
             Err("Offline ONNX translation is only supported on Windows".to_string())
         }
     } else {
-        translate_text_native(trimmed, lang.code()).map(|tr| (tr, "Google"))
+        match translate_text_native(trimmed, lang.code()) {
+            Ok(tr) => Ok((tr, "Google")),
+            Err(online_err) => {
+                #[cfg(windows)]
+                {
+                    if offline::find_model_dir(lang).is_some() {
+                        if let Ok(mut eng) = offline_engine().lock() {
+                            if let Ok(translated) = eng.translate(trimmed, lang) {
+                                return Ok((translated, "Offline · CPU (Auto)"));
+                            }
+                        }
+                    }
+                }
+                Err(online_err)
+            }
+        }
     };
 
     if let Ok((ref tr, _)) = result {
@@ -206,6 +258,10 @@ impl OcrController {
 
     pub fn send(&self, cmd: OcrCommand) {
         let _ = self.tx.send(cmd);
+    }
+
+    pub fn stop(&self) {
+        let _ = self.tx.send(OcrCommand::Shutdown);
     }
 
     pub fn copy_to_clipboard(&self, text: &str) {
@@ -409,8 +465,15 @@ fn run_ocr_worker(
                         Err(error) => {
                             session = None;
                             if let Ok(mut g) = shared.lock() {
+                                g.is_busy = false;
                                 g.live = false;
-                                g.translated_text.clear();
+                                g.paused = false;
+                                g.overlay_hidden = false;
+                                g.region_w = 0;
+                                g.region_h = 0;
+                                g.has_error = true;
+                                g.error_title = "Vùng dịch đã dừng".into();
+                                g.error_detail = error.clone();
                                 g.status_text = error;
                                 version = version.wrapping_add(1);
                                 g.result_version = version;
@@ -424,48 +487,98 @@ fn run_ocr_worker(
         } else if let Ok(cmd) = rx.recv() { cmd } else { break };
         #[cfg(not(windows))]
         let Ok(cmd) = rx.recv() else {break};
-        #[cfg(windows)]
-        if session.is_some() && matches!(cmd,OcrCommand::SnipAndTranslate|OcrCommand::TranslateClipboard) {
-            continue;
-        }
         match cmd {
-            OcrCommand::ToggleLive => {
+            OcrCommand::Shutdown => {
+                session.take();
+                break;
+            }
+            OcrCommand::StopRegion => {
                 #[cfg(windows)]
                 {
-                    if session.take().is_some() {
-                        if let Ok(mut g) = shared.lock() {
-                            g.live = false;
-                            g.status_text = "Live translation stopped".into();
-                        }
-                    } else {
-                        if let Ok(mut g) = shared.lock() {
-                            g.is_busy = true;
-                            g.original_text.clear();
-                            g.translated_text.clear();
-                            g.status_text = "Select dialogue area · Esc to cancel".into();
-                        }
-                        rev.fetch_add(1, Ordering::Release);
-                        let result = select_screen_region_native()
-                            .ok_or_else(|| "Selection cancelled".to_string())
-                            .and_then(|region| {
-                                std::thread::sleep(std::time::Duration::from_millis(60));
-                                live::Session::start(region)
-                            });
-                        if let Ok(mut g) = shared.lock() {
-                            g.is_busy = false;
-                            match result {
-                                Ok(active) => {
-                                    session = Some(active);
-                                    g.live = true;
-                                    g.status_text = "Waiting for dialogue · Alt+T to stop".into();
+                    session.take();
+                }
+                if let Ok(mut g) = shared.lock() {
+                    g.is_busy = false;
+                    g.live = false;
+                    g.paused = false;
+                    g.overlay_hidden = false;
+                    g.has_error = false;
+                    g.error_title.clear();
+                    g.error_detail.clear();
+                    g.region_w = 0;
+                    g.region_h = 0;
+                    g.block_count = 0;
+                    g.status_text = "Đã tắt vùng dịch · Nhấn Alt + T để quét lại".into();
+                }
+                rev.fetch_add(1, Ordering::Release);
+            }
+            OcrCommand::ToggleOverlayHidden => {
+                #[cfg(windows)]
+                if let Some(active) = session.as_mut() {
+                    if let Ok(mut g) = shared.lock() {
+                        g.overlay_hidden = !g.overlay_hidden;
+                        active.set_overlay_hidden(g.overlay_hidden);
+                        g.status_text = if g.overlay_hidden {
+                            "Đang ẩn chữ đè · Vẫn theo dõi ngầm".into()
+                        } else {
+                            format!("Đang dịch · AUTO → {}", target_lang.label())
+                        };
+                    }
+                    rev.fetch_add(1, Ordering::Release);
+                }
+            }
+            OcrCommand::ScanRegion => {
+                #[cfg(windows)]
+                {
+                    // Stop any previous region cleanly before selecting a new one.
+                    session.take();
+                    if let Ok(mut g) = shared.lock() {
+                        g.is_busy = true;
+                        g.live = false;
+                        g.paused = false;
+                        g.overlay_hidden = false;
+                        g.has_error = false;
+                        g.error_title.clear();
+                        g.error_detail.clear();
+                        g.status_text = "Kéo chọn vùng màn hình cần dịch (Esc để hủy)...".into();
+                    }
+                    rev.fetch_add(1, Ordering::Release);
+                    let result = select_screen_region_native()
+                        .ok_or_else(|| "Đã hủy chọn vùng".to_string())
+                        .and_then(|region| {
+                            std::thread::sleep(std::time::Duration::from_millis(55));
+                            live::Session::start(region)
+                        });
+                    if let Ok(mut g) = shared.lock() {
+                        match result {
+                            Ok(active) => {
+                                let (_, _, rw, rh) = active.region();
+                                session = Some(active);
+                                g.is_busy = true;
+                                g.live = true;
+                                g.paused = false;
+                                g.overlay_hidden = false;
+                                g.has_error = false;
+                                g.region_w = rw;
+                                g.region_h = rh;
+                                g.original_text.clear();
+                                g.translated_text.clear();
+                                g.block_count = 0;
+                                g.status_text = "Đang nhận diện chữ (OCR)...".into();
+                            }
+                            Err(error) => {
+                                g.is_busy = false;
+                                g.live = false;
+                                g.region_w = 0;
+                                g.region_h = 0;
+                                if error != "Đã hủy chọn vùng" {
+                                    g.has_error = true;
+                                    g.error_title = "Không thể khởi tạo vùng dịch".into();
+                                    g.error_detail = error.clone();
+                                    version = version.wrapping_add(1);
+                                    g.result_version = version;
                                 }
-                                Err(error) => {
-                                    if error != "Selection cancelled" {
-                                        version = version.wrapping_add(1);
-                                        g.result_version = version;
-                                    }
-                                    g.status_text = error;
-                                }
+                                g.status_text = error;
                             }
                         }
                     }
@@ -484,59 +597,29 @@ fn run_ocr_worker(
                     if let Ok(mut g) = shared.lock() {
                         g.offline_mode = offline_mode;
                         g.engine_label = engine_lbl;
-                        g.translated_text.clear();
+                        g.has_error = false;
+                        g.error_title.clear();
+                        g.error_detail.clear();
+                        g.is_busy = true;
                         g.status_text = format!(
-                            "Switched to {} · Alt+T to stop",
-                            if offline_mode { "Offline" } else { "Online" }
+                            "Đã chuyển sang {} · Đang dịch lại...",
+                            if offline_mode { "Offline ONNX" } else { "Google Online" }
                         );
                     }
                     rev.fetch_add(1, Ordering::Release);
                     continue;
                 }
-                let existing_orig = shared
-                    .lock()
-                    .map(|mut g| {
-                        g.offline_mode = offline_mode;
-                        g.engine_label = engine_lbl;
-                        g.status_text = if offline_mode {
-                            "Offline ONNX mode ready".to_string()
-                        } else {
-                            "Online Google Translate mode".to_string()
-                        };
-                        g.original_text.clone()
-                    })
-                    .unwrap_or_default();
-                rev.fetch_add(1, Ordering::Release);
-
-                if !existing_orig.is_empty() {
-                    if let Ok(mut g) = shared.lock() {
-                        g.is_busy = true;
-                        g.status_text = format!(
-                            "Translating ({}) → {}...",
-                            if offline_mode { "Offline" } else { "Online" },
-                            target_lang.label()
-                        );
-                    }
-                    rev.fetch_add(1, Ordering::Release);
-                    let translated = translate_dispatch(&existing_orig, target_lang, offline_mode);
-                    version = version.wrapping_add(1);
-                    if let Ok(mut g) = shared.lock() {
-                        g.is_busy = false;
-                        g.result_version = version;
-                        match translated {
-                            Ok((tr, lbl)) => {
-                                g.engine_label = lbl.to_string();
-                                g.translated_text = tr;
-                                g.status_text = format!("{lbl} → {}", target_lang.label());
-                            }
-                            Err(e) => {
-                                g.translated_text.clear();
-                                g.status_text = e;
-                            }
-                        }
-                    }
-                    rev.fetch_add(1, Ordering::Release);
+                if let Ok(mut g) = shared.lock() {
+                    g.offline_mode = offline_mode;
+                    g.engine_label = engine_lbl;
+                    g.has_error = false;
+                    g.status_text = if offline_mode {
+                        "Chế độ Offline ONNX sẵn sàng".to_string()
+                    } else {
+                        "Chế độ Google Translate trực tuyến".to_string()
+                    };
                 }
+                rev.fetch_add(1, Ordering::Release);
             }
             OcrCommand::SetTargetLang(lang) => {
                 #[cfg(windows)]
@@ -546,165 +629,19 @@ fn run_ocr_worker(
                         active.reset_language();
                         if let Ok(mut g) = shared.lock() {
                             g.target_lang = lang;
-                            g.translated_text.clear();
-                            g.status_text = "Updating language · Alt+T to stop".into();
+                            g.has_error = false;
+                            g.error_title.clear();
+                            g.error_detail.clear();
+                            g.is_busy = true;
+                            g.status_text = format!("Đang dịch lại → {}...", lang.display_name());
                         }
                         rev.fetch_add(1, Ordering::Release);
                     }
                     continue;
                 }
                 target_lang = lang;
-                let existing_orig = shared
-                    .lock()
-                    .map(|mut g| {
-                        g.target_lang = lang;
-                        g.original_text.clone()
-                    })
-                    .unwrap_or_default();
-                rev.fetch_add(1, Ordering::Release);
-
-                if !existing_orig.is_empty() {
-                    if let Ok(mut g) = shared.lock() {
-                        g.is_busy = true;
-                        g.status_text = format!("Translating to {}...", lang.label());
-                    }
-                    rev.fetch_add(1, Ordering::Release);
-                    let translated = translate_dispatch(&existing_orig, lang, offline_mode);
-                    version = version.wrapping_add(1);
-                    if let Ok(mut g) = shared.lock() {
-                        g.is_busy = false;
-                        g.result_version = version;
-                        match translated {
-                            Ok((tr, lbl)) => {
-                                g.engine_label = lbl.to_string();
-                                g.translated_text = tr;
-                                g.status_text = format!("{lbl} → {}", lang.label());
-                            }
-                            Err(e) => {
-                                g.translated_text.clear();
-                                g.status_text = e;
-                            }
-                        }
-                    }
-                    rev.fetch_add(1, Ordering::Release);
-                }
-            }
-            OcrCommand::TranslateClipboard => {
-                let clip = read_clipboard_text().unwrap_or_default();
-                let trimmed = clip.trim().to_string();
-                #[cfg(windows)]
-                if looks_like_key(&trimmed) {
-                    if let Ok(mut g) = shared.lock() {
-                        g.is_busy = false;
-                        g.status_text = "API key detected · Translation skipped".into();
-                    }
-                    rev.fetch_add(1,Ordering::Release);
-                    continue;
-                }
-                if trimmed.is_empty() {
-                    version = version.wrapping_add(1);
-                    if let Ok(mut g) = shared.lock() {
-                        g.is_busy = false;
-                        g.status_text = "Clipboard has no text".to_string();
-                        g.result_version = version;
-                    }
-                    rev.fetch_add(1, Ordering::Release);
-                    continue;
-                }
-
                 if let Ok(mut g) = shared.lock() {
-                    g.is_busy = true;
-                    g.original_text = trimmed.clone();
-                    g.status_text = format!("Translating clipboard → {}...", target_lang.label());
-                }
-                rev.fetch_add(1, Ordering::Release);
-
-                let translated = translate_dispatch(&trimmed, target_lang, offline_mode);
-                version = version.wrapping_add(1);
-                if let Ok(mut g) = shared.lock() {
-                    g.is_busy = false;
-                    g.result_version = version;
-                    match translated {
-                        Ok((tr, lbl)) => {
-                            g.engine_label = lbl.to_string();
-                            g.translated_text = tr;
-                            g.status_text = format!("Clipboard ({lbl}) → {}", target_lang.label());
-                        }
-                        Err(e) => {
-                            g.translated_text.clear();
-                            g.status_text = e;
-                        }
-                    }
-                }
-                rev.fetch_add(1, Ordering::Release);
-            }
-            OcrCommand::SnipAndTranslate => {
-                if let Ok(mut g) = shared.lock() {
-                    g.is_busy = true;
-                    g.status_text = "Drag to select screen region (Esc to cancel)...".to_string();
-                }
-                rev.fetch_add(1, Ordering::Release);
-
-                let Some((x, y, w, h)) = select_screen_region_native() else {
-                    if let Ok(mut g) = shared.lock() {
-                        g.is_busy = false;
-                        g.status_text = "Selection cancelled".to_string();
-                    }
-                    rev.fetch_add(1, Ordering::Release);
-                    continue;
-                };
-
-                // Brief wait so the translucent overlay is completely gone before BitBlt
-                std::thread::sleep(std::time::Duration::from_millis(45));
-
-                if let Ok(mut g) = shared.lock() {
-                    g.status_text = "Recognizing text (Windows OCR)...".to_string();
-                }
-                rev.fetch_add(1, Ordering::Release);
-
-                let ocr_res = capture_and_ocr_native(x, y, w, h);
-                match ocr_res {
-                    Ok(text) if !text.trim().is_empty() => {
-                        let cleaned = text.trim().to_string();
-                        if let Ok(mut g) = shared.lock() {
-                            g.original_text = cleaned.clone();
-                            g.status_text = format!("Translating → {}...", target_lang.label());
-                        }
-                        rev.fetch_add(1, Ordering::Release);
-                        let tr_res = translate_dispatch(&cleaned, target_lang, offline_mode);
-                        version = version.wrapping_add(1);
-                        if let Ok(mut g) = shared.lock() {
-                            g.is_busy = false;
-                            g.result_version = version;
-                            match tr_res {
-                                Ok((tr, lbl)) => {
-                                    g.engine_label = lbl.to_string();
-                                    g.translated_text = tr;
-                                    g.status_text = format!("OCR ({lbl}) → {}", target_lang.label());
-                                }
-                                Err(e) => {
-                                    g.translated_text.clear();
-                                    g.status_text = e;
-                                }
-                            }
-                        }
-                    }
-                    Ok(_) => {
-                        version = version.wrapping_add(1);
-                        if let Ok(mut g) = shared.lock() {
-                            g.is_busy = false;
-                            g.result_version = version;
-                            g.status_text = "No text detected in selected area".to_string();
-                        }
-                    }
-                    Err(e) => {
-                        version = version.wrapping_add(1);
-                        if let Ok(mut g) = shared.lock() {
-                            g.is_busy = false;
-                            g.result_version = version;
-                            g.status_text = e;
-                        }
-                    }
+                    g.target_lang = lang;
                 }
                 rev.fetch_add(1, Ordering::Release);
             }
@@ -1271,6 +1208,7 @@ pub(super) fn capture_and_ocr_blocks_native(x: i32, y: i32, w: i32, h: i32) -> R
 }
 
 #[cfg(windows)]
+#[allow(dead_code)]
 fn capture_and_ocr_native(x: i32, y: i32, w: i32, h: i32) -> Result<String, String> {
     use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
     use windows::Media::Ocr::OcrEngine;
@@ -1395,6 +1333,7 @@ fn looks_like_key(text:&str) -> bool {
 }
 
 #[cfg(windows)]
+#[allow(dead_code)]
 pub(super) fn web_translation_url(text: &str, lang: TargetLang) -> Option<String> {
     let text = text.trim();
     if text.is_empty() || looks_like_key(text) { return None; }
@@ -1407,33 +1346,188 @@ pub(super) fn web_translation_url(text: &str, lang: TargetLang) -> Option<String
 const RATE_LIMIT: &str = "Google Translate (429)";
 
 #[cfg(windows)]
-fn translate_text_native(text: &str, target_lang_code: &str) -> Result<String, String> {
+static GTX_SKIP_UNTIL: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+fn parse_json_string_at(bytes: &[u8], idx: &mut usize) -> Option<String> {
+    let n = bytes.len();
+    while *idx < n && bytes[*idx].is_ascii_whitespace() {
+        *idx += 1;
+    }
+    if *idx >= n || bytes[*idx] != b'"' {
+        return None;
+    }
+    *idx += 1;
+    let mut s = String::new();
+    while *idx < n {
+        let b = bytes[*idx];
+        *idx += 1;
+        if b == b'"' {
+            return Some(s);
+        }
+        if b == b'\\' && *idx < n {
+            let esc = bytes[*idx];
+            *idx += 1;
+            match esc {
+                b'"' => s.push('"'),
+                b'\\' => s.push('\\'),
+                b'/' => s.push('/'),
+                b'n' => s.push('\n'),
+                b'r' => s.push('\r'),
+                b't' => s.push('\t'),
+                b'u' if *idx + 4 <= n => {
+                    if let Ok(hex_str) = std::str::from_utf8(&bytes[*idx..*idx + 4]) {
+                        if let Ok(code) = u16::from_str_radix(hex_str, 16) {
+                            *idx += 4;
+                            if (0xD800..=0xDBFF).contains(&code)
+                                && *idx + 6 <= n
+                                && bytes[*idx] == b'\\'
+                                && bytes[*idx + 1] == b'u'
+                            {
+                                if let Ok(low_hex) =
+                                    std::str::from_utf8(&bytes[*idx + 2..*idx + 6])
+                                {
+                                    if let Ok(low) = u16::from_str_radix(low_hex, 16) {
+                                        *idx += 6;
+                                        if let Some(ch) = std::char::decode_utf16([code, low])
+                                            .next()
+                                            .and_then(|r| r.ok())
+                                        {
+                                            s.push(ch);
+                                            continue;
+                                        }
+                                    }
+                                }
+                            }
+                            if let Some(ch) = char::from_u32(code as u32) {
+                                s.push(ch);
+                            }
+                        }
+                    }
+                }
+                other => s.push(other as char),
+            }
+        } else {
+            let start = *idx - 1;
+            while *idx < n && bytes[*idx] != b'"' && bytes[*idx] != b'\\' {
+                *idx += 1;
+            }
+            if let Ok(chunk) = std::str::from_utf8(&bytes[start..*idx]) {
+                s.push_str(chunk);
+            }
+        }
+    }
+    None
+}
+
+/// Parse `clients5.google.com/translate_a/t?client=dict-chrome-ex`:
+/// returns either `[["translated","en"]]` or `["translated"]`.
+fn parse_clients5_json(body: &str) -> Option<String> {
+    let bytes = body.as_bytes();
+    let n = bytes.len();
+    let mut i = 0;
+    while i < n && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if i >= n || bytes[i] != b'[' {
+        return None;
+    }
+    i += 1;
+    while i < n && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if i < n && bytes[i] == b'[' {
+        i += 1;
+    }
+    let text = parse_json_string_at(bytes, &mut i)?;
+    (!text.trim().is_empty()).then_some(text)
+}
+
+fn decode_html_entities(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        rest = &rest[amp..];
+        if let Some(semi) = rest.find(';') {
+            let ent = &rest[1..semi];
+            let decoded = match ent {
+                "amp" => Some("&".to_string()),
+                "lt" => Some("<".to_string()),
+                "gt" => Some(">".to_string()),
+                "quot" => Some("\"".to_string()),
+                "apos" | "#39" | "#x27" => Some("'".to_string()),
+                "nbsp" => Some(" ".to_string()),
+                _ if ent.starts_with("#x") || ent.starts_with("#X") => {
+                    u32::from_str_radix(&ent[2..], 16)
+                        .ok()
+                        .and_then(char::from_u32)
+                        .map(|c| c.to_string())
+                }
+                _ if ent.starts_with('#') => ent[1..]
+                    .parse::<u32>()
+                    .ok()
+                    .and_then(char::from_u32)
+                    .map(|c| c.to_string()),
+                _ => None,
+            };
+            if let Some(ch) = decoded {
+                out.push_str(&ch);
+                rest = &rest[semi + 1..];
+                continue;
+            }
+        }
+        out.push('&');
+        rest = &rest[1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Parse `translate.google.com/m` lightweight HTML response (`<div class="result-container">...</div>`).
+fn parse_google_mobile_html(body: &str) -> Option<String> {
+    let marker = "class=\"result-container\">";
+    let start = body.find(marker)? + marker.len();
+    let end = body[start..].find("</div>")?;
+    let raw = &body[start..start + end];
+    let decoded = decode_html_entities(raw);
+    (!decoded.trim().is_empty()).then_some(decoded)
+}
+
+/// Parse `api.mymemory.translated.net/get` JSON (`"translatedText":"..."`).
+fn parse_mymemory_json(body: &str) -> Option<String> {
+    let marker = "\"translatedText\"";
+    let pos = body.find(marker)? + marker.len();
+    let bytes = body.as_bytes();
+    let mut i = pos;
+    while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b':') {
+        i += 1;
+    }
+    let text = parse_json_string_at(bytes, &mut i)?;
+    if text.trim().is_empty() || text.contains("MYMEMORY WARNING") {
+        return None;
+    }
+    Some(text)
+}
+
+#[cfg(windows)]
+fn winhttp_get_https(host: &str, path: &str) -> Result<(u32, String, String), String> {
     use windows::core::PCWSTR;
     use windows::Win32::Networking::WinHttp::{
         WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
-        WinHttpQueryDataAvailable, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
-        WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE,
-        WinHttpQueryHeaders, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+        WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
+        WinHttpSendRequest, WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_RETRY_AFTER,
+        WINHTTP_QUERY_STATUS_CODE,
     };
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    if let Some(seconds) = cooldown::remaining() {
-        return Err(format!("{RATE_LIMIT} · Try again in {seconds}s"));
-    }
-    let clipped: String = text.chars().take(1500).collect();
-    if looks_like_key(text) {
-        return Err("API key detected · Translation skipped".into());
-    }
-    let ua_w = wide("GlassIsland-DYI/1.0");
-    let host_w = wide("translate.googleapis.com");
+    let ua_w = wide("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+    let host_w = wide(host);
     let verb_w = wide("GET");
-    let path_w = wide(&format!(
-        "/translate_a/single?client=gtx&sl=auto&tl={}&dt=t&q={}",
-        target_lang_code,percent_encode_utf8(&clipped)
-    ));
+    let path_w = wide(path);
 
     unsafe {
         let session = WinHttpOpen(
@@ -1446,7 +1540,7 @@ fn translate_text_native(text: &str, target_lang_code: &str) -> Result<String, S
         if session.is_null() {
             return Err("Network init failed".to_string());
         }
-        let _ = WinHttpSetTimeouts(session, 5000, 5000, 8000, 10000);
+        let _ = WinHttpSetTimeouts(session, 4000, 4000, 6000, 8000);
 
         let conn = WinHttpConnect(session, PCWSTR(host_w.as_ptr()), 443, 0);
         if conn.is_null() {
@@ -1475,18 +1569,32 @@ fn translate_text_native(text: &str, target_lang_code: &str) -> Result<String, S
         let mut status = 0u32;
         let mut len = std::mem::size_of::<u32>() as u32;
         if ok {
-            let _ = WinHttpQueryHeaders(req, WINHTTP_QUERY_FLAG_NUMBER | WINHTTP_QUERY_STATUS_CODE,
-                PCWSTR::null(), Some(std::ptr::addr_of_mut!(status).cast()), &mut len, std::ptr::null_mut());
+            let _ = WinHttpQueryHeaders(
+                req,
+                WINHTTP_QUERY_FLAG_NUMBER | WINHTTP_QUERY_STATUS_CODE,
+                PCWSTR::null(),
+                Some(std::ptr::addr_of_mut!(status).cast()),
+                &mut len,
+                std::ptr::null_mut(),
+            );
         }
+
+        let mut retry_after = String::new();
         if status == 429 {
             let mut raw = [0u16; 128];
             let mut bytes = std::mem::size_of_val(&raw) as u32;
-            let _ = WinHttpQueryHeaders(req,
-                windows::Win32::Networking::WinHttp::WINHTTP_QUERY_RETRY_AFTER,
-                PCWSTR::null(), Some(raw.as_mut_ptr().cast()), &mut bytes, std::ptr::null_mut());
-            let end = raw.iter().position(|&v|v==0).unwrap_or(raw.len());
-            cooldown::reject(&String::from_utf16_lossy(&raw[..end]));
+            let _ = WinHttpQueryHeaders(
+                req,
+                WINHTTP_QUERY_RETRY_AFTER,
+                PCWSTR::null(),
+                Some(raw.as_mut_ptr().cast()),
+                &mut bytes,
+                std::ptr::null_mut(),
+            );
+            let end = raw.iter().position(|&v| v == 0).unwrap_or(raw.len());
+            retry_after = String::from_utf16_lossy(&raw[..end]);
         }
+
         let mut resp_bytes = Vec::new();
         if ok && status == 200 {
             loop {
@@ -1496,13 +1604,7 @@ fn translate_text_native(text: &str, target_lang_code: &str) -> Result<String, S
                 }
                 let mut chunk = vec![0u8; avail as usize];
                 let mut read = 0u32;
-                if WinHttpReadData(
-                    req,
-                    chunk.as_mut_ptr() as *mut _,
-                    avail,
-                    &mut read,
-                )
-                .is_err()
+                if WinHttpReadData(req, chunk.as_mut_ptr() as *mut _, avail, &mut read).is_err()
                     || read == 0
                 {
                     break;
@@ -1518,18 +1620,124 @@ fn translate_text_native(text: &str, target_lang_code: &str) -> Result<String, S
         let _ = WinHttpCloseHandle(conn);
         let _ = WinHttpCloseHandle(session);
 
-        if status == 429 {
-            return Err(format!("{RATE_LIMIT} · Try again in {}s",cooldown::remaining().unwrap_or(1)));
+        if !ok {
+            return Err("Không thể kết nối máy chủ dịch (kiểm tra mạng)".to_string());
         }
-        if status != 0 && status != 200 { return Err(format!("Google Translate HTTP {status}")); }
-        if !ok || resp_bytes.is_empty() {
-            return Err("Translation request failed (check internet)".to_string());
-        }
-
-        cooldown::success();
-        let body = String::from_utf8_lossy(&resp_bytes);
-        parse_gtx_json(&body).ok_or_else(|| "Could not parse translation response".to_string())
+        Ok((status, retry_after, String::from_utf8_lossy(&resp_bytes).into_owned()))
     }
+}
+
+#[cfg(windows)]
+fn translate_text_native(text: &str, target_lang_code: &str) -> Result<String, String> {
+    if let Some(seconds) = cooldown::remaining() {
+        return Err(format!("{RATE_LIMIT} · Tự thử lại sau {seconds}s"));
+    }
+    let clipped: String = text.chars().take(1500).collect();
+    if !clipped.chars().any(|c| c.is_alphabetic()) {
+        return Ok(clipped);
+    }
+    if looks_like_key(text) {
+        return Err("Phát hiện API key · Bỏ qua dịch".into());
+    }
+
+    let encoded = percent_encode_utf8(&clipped);
+    let mut last_429_retry: Option<String> = None;
+    let mut last_err: Option<String> = None;
+
+    // 1) Primary: Google Translate GTX (skip for 90s if it recently returned 429)
+    let skip_gtx = GTX_SKIP_UNTIL
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .is_some_and(|until| std::time::Instant::now() < until);
+    if !skip_gtx {
+        let path = format!(
+            "/translate_a/single?client=gtx&sl=auto&tl={}&dt=t&q={}",
+            target_lang_code, encoded
+        );
+        match winhttp_get_https("translate.googleapis.com", &path) {
+            Ok((200, _, body)) => {
+                if let Some(tr) = parse_gtx_json(&body) {
+                    cooldown::success();
+                    return Ok(tr);
+                }
+            }
+            Ok((429, retry, _)) => {
+                if let Ok(mut g) = GTX_SKIP_UNTIL.lock() {
+                    *g = Some(std::time::Instant::now() + std::time::Duration::from_secs(90));
+                }
+                last_429_retry = Some(retry);
+            }
+            Ok((code, _, _)) => last_err = Some(format!("Google Translate HTTP {code}")),
+            Err(e) => last_err = Some(e),
+        }
+    }
+
+    // 2) Fallback 1: clients5.google.com (Chrome Dictionary extension endpoint, higher quota)
+    {
+        let path = format!(
+            "/translate_a/t?client=dict-chrome-ex&sl=auto&tl={}&q={}",
+            target_lang_code, encoded
+        );
+        match winhttp_get_https("clients5.google.com", &path) {
+            Ok((200, _, body)) => {
+                if let Some(tr) = parse_clients5_json(&body) {
+                    cooldown::success();
+                    return Ok(tr);
+                }
+            }
+            Ok((429, retry, _)) => last_429_retry = Some(retry),
+            Ok((code, _, _)) => last_err = Some(format!("Google Clients5 HTTP {code}")),
+            Err(e) => last_err = Some(e),
+        }
+    }
+
+    // 3) Fallback 2: translate.google.com/m (mobile HTML endpoint)
+    {
+        let path = format!("/m?sl=auto&tl={}&q={}", target_lang_code, encoded);
+        match winhttp_get_https("translate.google.com", &path) {
+            Ok((200, _, body)) => {
+                if let Some(tr) = parse_google_mobile_html(&body) {
+                    cooldown::success();
+                    return Ok(tr);
+                }
+            }
+            Ok((429, retry, _)) => last_429_retry = Some(retry),
+            Ok((code, _, _)) => last_err = Some(format!("Google Mobile HTTP {code}")),
+            Err(e) => last_err = Some(e),
+        }
+    }
+
+    // 4) Fallback 3: MyMemory free public API (when all Google endpoints rate-limit this IP)
+    if target_lang_code != "en" {
+        let mm_target = if target_lang_code == "zh-CN" {
+            "zh"
+        } else {
+            target_lang_code
+        };
+        let short_q: String = clipped.chars().take(480).collect();
+        let path = format!(
+            "/get?q={}&langpair=en%7C{}",
+            percent_encode_utf8(&short_q),
+            mm_target
+        );
+        if let Ok((200, _, body)) = winhttp_get_https("api.mymemory.translated.net", &path) {
+            if let Some(tr) = parse_mymemory_json(&body) {
+                cooldown::success();
+                return Ok(tr);
+            }
+        }
+    }
+
+    if let Some(retry) = last_429_retry {
+        cooldown::reject(&retry);
+        return Err(format!(
+            "{RATE_LIMIT} · Tự thử lại sau {}s",
+            cooldown::remaining().unwrap_or(1)
+        ));
+    }
+
+    Err(last_err.unwrap_or_else(|| "Không nhận được phản hồi dịch (kiểm tra mạng)".to_string()))
 }
 
 #[cfg(windows)]
@@ -1661,6 +1869,29 @@ mod tests {
         assert_eq!(
             parse_gtx_json(sample).as_deref(),
             Some("Xin chào thế giới. Hôm nay trời đẹp.")
+        );
+    }
+
+    #[test]
+    fn parses_online_fallback_responses() {
+        assert_eq!(
+            parse_clients5_json(r#"[["Mở cửa ra","en"]]"#).as_deref(),
+            Some("Mở cửa ra")
+        );
+        assert_eq!(
+            parse_clients5_json(r#"["Xin chào"]"#).as_deref(),
+            Some("Xin chào")
+        );
+        assert_eq!(
+            parse_google_mobile_html(
+                r#"<html><body><div class="result-container">Xin ch&#224;o &amp; t&#7841;m bi&#7879;t</div></body></html>"#
+            )
+            .as_deref(),
+            Some("Xin chào & tạm biệt")
+        );
+        assert_eq!(
+            parse_mymemory_json(r#"{"responseData":{"translatedText":"Mở cửa"}}"#).as_deref(),
+            Some("Mở cửa")
         );
     }
 }

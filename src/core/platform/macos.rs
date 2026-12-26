@@ -52,6 +52,8 @@ pub fn launch_exe_native(_exe_path: &str) {}
 
 pub fn open_file_location_native(_exe_path: &str) {}
 
+pub fn open_file_default_native(_file_path: &str) {}
+
 pub fn get_icon_for_exe_native(_exe_path: &str) -> slint::Image {
     slint::Image::default()
 }
@@ -70,6 +72,9 @@ pub fn pick_exe_file_dialog() -> Option<String> {
 
 pub fn pick_any_file_dialog() -> Option<String> {
     None
+}
+pub fn pick_media_files_dialog() -> Vec<String> {
+    Vec::new()
 }
 pub fn pick_torrent_file_dialog() -> Option<String> {
     None
@@ -93,9 +98,13 @@ pub fn set_autoclick_hotkey_vk(_vk: u16) {}
 pub fn set_window_click_through_for(_window_idx: usize, _enabled: bool) {}
 
 pub fn set_ocr_hotkey_callback(_cb: Box<dyn Fn()>) {}
+pub fn set_shazam_hotkey_callback(_cb: Box<dyn Fn()>) {}
 pub fn set_screenshot_hotkey_callback(_cb: Box<dyn Fn()>) {}
 pub fn set_record_region_hotkey_callback(_cb: Box<dyn Fn()>) {}
 pub fn set_drop_files_callback(_cb: Box<dyn Fn(Vec<String>)>) {}
+pub fn is_left_mouse_down() -> bool {
+    false
+}
 pub fn select_screen_region_native() -> Option<(i32, i32, i32, i32)> {
     None
 }

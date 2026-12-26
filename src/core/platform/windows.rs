@@ -53,11 +53,21 @@ use super::glass::{
 };
 use super::{restore_taskbar_if_hidden, WindowAnchor};
 
-const GLASS_CAP_MARGIN: i32 = 16;
+const GLASS_CAP_MARGIN: i32 = 24;
+/// Global 1.15× (+15%) UI magnification applied uniformly across all layered Slint windows,
+/// fonts, SVG icons, popups, Dock, Dynamic Island, and Liquid Glass SDF geometry.
+pub const GLOBAL_UI_SCALE: f32 = 1.15;
+
+#[inline]
+fn compute_ui_scale_factor(dpi: u32) -> f32 {
+    let dpi_scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+    dpi_scale * GLOBAL_UI_SCALE
+}
 
 const TIMER_ID_TICK: usize = 1;
 const HOTKEY_ALT_SPACE_ID: i32 = 101;
 const HOTKEY_ALT_T_ID: i32 = 102;
+const HOTKEY_ALT_M_ID: i32 = 103;
 const WM_SLINT_QUIT: u32 = WM_USER + 1;
 const WM_TOGGLE_SPOTLIGHT: u32 = WM_USER + 2;
 const WM_TOGGLE_AUTOCLICK: u32 = WM_USER + 3;
@@ -120,6 +130,7 @@ thread_local! {
     static DOCK_WIN_DISMISS_CB: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
     static AUTOCLICK_HOTKEY_CB: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
     static OCR_HOTKEY_CB: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+    static SHAZAM_HOTKEY_CB: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
     static SCREENSHOT_HOTKEY_CB: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
     static RECORD_REGION_HOTKEY_CB: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
     static DROP_FILES_CB: RefCell<Option<DropFilesCallback>> = const { RefCell::new(None) };
@@ -1095,13 +1106,16 @@ impl Platform for Win32LayeredPlatform {
                 }
 
                 let dpi = GetDpiForWindow(hwnd);
-                let scale_factor = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+                let scale_factor = compute_ui_scale_factor(dpi);
                 let phys_w = (spec.logical_w * scale_factor).round() as i32;
                 let phys_h = (spec.logical_h * scale_factor).round() as i32;
-                let pos_x = (screen_w - phys_w) / 2;
+                let pos_x = ((screen_w - phys_w) / 2).max(0);
                 let pos_y = match spec.anchor {
                     WindowAnchor::TopCenter => 0,
-                    WindowAnchor::TopOffset(logical_y) => (logical_y as f32 * scale_factor).round() as i32,
+                    WindowAnchor::TopOffset(logical_y) => {
+                        let desired = (logical_y as f32 * scale_factor).round() as i32;
+                        desired.min((screen_h - phys_h).max(0))
+                    }
                     WindowAnchor::BottomCenter => (screen_h - phys_h).max(0),
                 };
 
@@ -1183,6 +1197,12 @@ impl Platform for Win32LayeredPlatform {
                 HOT_KEY_MODIFIERS(MOD_ALT.0 | MOD_NOREPEAT.0),
                 0x54, // 'T'
             );
+            let _ = RegisterHotKey(
+                primary_hwnd,
+                HOTKEY_ALT_M_ID,
+                HOT_KEY_MODIFIERS(MOD_ALT.0 | MOD_NOREPEAT.0),
+                0x4D, // 'M' (Shazam music recognition)
+            );
             if let Ok(hook) = SetWindowsHookExW(
                 WH_KEYBOARD_LL,
                 Some(low_level_keyboard_proc),
@@ -1206,6 +1226,7 @@ impl Platform for Win32LayeredPlatform {
             }
             let _ = UnregisterHotKey(primary_hwnd, HOTKEY_ALT_SPACE_ID);
             let _ = UnregisterHotKey(primary_hwnd, HOTKEY_ALT_T_ID);
+            let _ = UnregisterHotKey(primary_hwnd, HOTKEY_ALT_M_ID);
             set_high_freq_mode(false);
             restore_taskbar_if_hidden();
 
@@ -1458,6 +1479,14 @@ unsafe extern "system" fn wnd_proc(
             });
             LRESULT(0)
         }
+        WM_HOTKEY if wparam.0 as i32 == HOTKEY_ALT_M_ID => {
+            SHAZAM_HOTKEY_CB.with(|cell| {
+                if let Some(cb) = cell.borrow().as_ref() {
+                    cb();
+                }
+            });
+            LRESULT(0)
+        }
         WM_DISMISS_SETTINGS => {
             if SETTINGS_TARGET.get().is_some() && SETTINGS_SESSION.get() == wparam.0
                 && !FILE_DIALOG_OPEN.get()
@@ -1608,6 +1637,12 @@ pub fn set_ocr_hotkey_callback(cb: Box<dyn Fn()>) {
     });
 }
 
+pub fn set_shazam_hotkey_callback(cb: Box<dyn Fn()>) {
+    SHAZAM_HOTKEY_CB.with(|cell| {
+        *cell.borrow_mut() = Some(cb);
+    });
+}
+
 pub fn set_screenshot_hotkey_callback(cb: Box<dyn Fn()>) {
     SCREENSHOT_HOTKEY_CB.with(|cell| {
         *cell.borrow_mut() = Some(cb);
@@ -1624,6 +1659,10 @@ pub fn set_drop_files_callback(cb: Box<dyn Fn(Vec<String>)>) {
     DROP_FILES_CB.with(|cell| {
         *cell.borrow_mut() = Some(cb);
     });
+}
+
+pub fn is_left_mouse_down() -> bool {
+    unsafe { (GetAsyncKeyState(0x01) as u16 & 0x8000) != 0 }
 }
 
 pub fn set_next_window_spec(logical_w: f32, logical_h: f32, anchor: WindowAnchor) {
@@ -1771,6 +1810,25 @@ fn quick_settings_chord_is_balanced_and_tagged() {
     assert!(keys.iter().all(|k| k.dwExtraInfo == QUICK_SETTINGS_TAG));
 }
 
+pub fn lock_workstation_native() {
+    extern "system" {
+        fn LockWorkStation() -> i32;
+    }
+    unsafe {
+        let _ = LockWorkStation();
+    }
+}
+
+pub fn sleep_pc_native() {
+    #[link(name = "powrprof")]
+    extern "system" {
+        fn SetSuspendState(bHibernate: u8, bForce: u8, bWakeupEventsDisabled: u8) -> u8;
+    }
+    std::thread::spawn(|| unsafe {
+        let _ = SetSuspendState(0, 0, 0);
+    });
+}
+
 pub fn confirm_power_action(restart: bool) {
     use std::os::windows::ffi::OsStringExt;
     use std::os::windows::process::CommandExt;
@@ -1786,11 +1844,11 @@ pub fn confirm_power_action(restart: bool) {
         return;
     }
     std::thread::spawn(move || {
-        let title = w!("GlassIsland · Power");
+        let title = w!("GlassIsland · Nguồn");
         let question = if restart {
-            w!("Restart this PC now? Save your work before continuing.")
+            w!("Khởi động lại máy tính ngay bây giờ? Hãy lưu công việc trước khi tiếp tục.")
         } else {
-            w!("Shut down this PC now? Save your work before continuing.")
+            w!("Tắt máy tính ngay bây giờ? Hãy lưu công việc trước khi tiếp tục.")
         };
         let answer = unsafe {
             MessageBoxW(None, question, title, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_TOPMOST)
@@ -1808,7 +1866,7 @@ pub fn confirm_power_action(restart: bool) {
             };
             if !success {
                 unsafe {
-                    MessageBoxW(None, w!("Windows could not complete the power request."), title, MB_ICONERROR | MB_TOPMOST);
+                    MessageBoxW(None, w!("Windows không thể thực hiện lệnh nguồn này."), title, MB_ICONERROR | MB_TOPMOST);
                 }
             }
         }

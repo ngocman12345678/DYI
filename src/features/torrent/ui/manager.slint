@@ -29,6 +29,7 @@ component MgrChip inherits Rectangle {
     in property <string> label;
     in property <image> icon;
     in property <bool> active: false;
+    in property <bool> enabled: true;
     in property <color> active-bg: #3b82f6;
     in property <color> active-border: #60a5fa88;
     in property <color> active-fg: #ffffff;
@@ -37,9 +38,10 @@ component MgrChip inherits Rectangle {
 
     height: 27px;
     border-radius: 8px;
+    opacity: root.enabled ? 1.0 : 0.45;
     background: root.accent-light
-        ? (ta.has-hover ? #ffffff : #e2e8f0)
-        : (root.active ? root.active-bg : (ta.has-hover ? Theme.btn-hover : Theme.btn-bg));
+        ? (ta.has-hover && root.enabled ? #ffffff : #e2e8f0)
+        : (root.active ? root.active-bg : (ta.has-hover && root.enabled ? Theme.btn-hover : Theme.btn-bg));
     border-width: 1px;
     border-color: root.accent-light
         ? #ffffff44
@@ -48,7 +50,8 @@ component MgrChip inherits Rectangle {
     animate background { duration: 90ms; }
 
     ta := TouchArea {
-        mouse-cursor: pointer;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => { root.clicked(); }
     }
 
@@ -57,7 +60,7 @@ component MgrChip inherits Rectangle {
         text: root.label;
         tint: root.accent-light
             ? #090a0d
-            : (root.active ? root.active-fg : #cbd5e1);
+            : (root.active ? root.active-fg : Theme.text-secondary);
         font-size: 11px;
         font-weight: (root.active || root.accent-light) ? 700 : 600;
     }
@@ -69,11 +72,11 @@ component CheckBadge inherits Rectangle {
     width: 16px;
     height: 16px;
     border-radius: 4px;
-    background: root.checked ? #10b981 : #161a24;
+    background: root.checked ? #10b981 : Theme.card-bg-deep;
     border-width: 1px;
-    border-color: root.checked ? #34d399 : #ffffff30;
+    border-color: root.checked ? #34d399 : Theme.btn-border;
 
-    if root.checked: Image { source: Icons.check; colorize: #04130d; width: 11px; height: 11px; image-fit: contain; }
+    if root.checked: Image { source: Icons.check; colorize: #04130d; width: 13.5px; height: 13.5px; image-fit: contain; }
 }
 
 export component TorrentManagerWindow inherits Window {
@@ -196,7 +199,7 @@ export component TorrentManagerWindow inherits Window {
 
                     Text {
                         text: "Torrent Manager";
-                        color: #f8fafc;
+                        color: Theme.text-primary;
                         font-size: 13.5px;
                         font-weight: 750;
                         vertical-alignment: center;
@@ -213,7 +216,7 @@ export component TorrentManagerWindow inherits Window {
 
                         Text {
                             text: root.active-count + "/" + root.total-count;
-                            color: root.active-count > 0 ? #34d399 : #94a3b8;
+                            color: root.active-count > 0 ? #34d399 : Theme.text-muted;
                             font-size: 10px;
                             font-weight: 700;
                             horizontal-alignment: center;
@@ -258,7 +261,7 @@ export component TorrentManagerWindow inherits Window {
                         border-width: 1px;
                         border-color: cls-ta.has-hover ? #f8717166 : Theme.btn-border;
 
-                        Image { source: Icons.close; colorize: cls-ta.has-hover ? #fecaca : Theme.text-secondary; width: 14.5px; height: 14.5px; image-fit: contain; }
+                        Image { source: Icons.close; colorize: cls-ta.has-hover ? #fecaca : Theme.text-secondary; width: 17px; height: 17px; image-fit: contain; }
 
                         cls-ta := TouchArea {
                             mouse-cursor: pointer;
@@ -280,7 +283,7 @@ export component TorrentManagerWindow inherits Window {
 
                 Text {
                     text: root.installing ? "Downloading portable aria2c..." : "Install BitTorrent Engine (aria2c)";
-                    color: #f8fafc;
+                    color: Theme.text-primary;
                     font-size: 16px;
                     font-weight: 750;
                     horizontal-alignment: center;
@@ -288,7 +291,7 @@ export component TorrentManagerWindow inherits Window {
 
                 Text {
                     text: root.status-text;
-                    color: #94a3b8;
+                    color: Theme.text-muted;
                     font-size: 12px;
                     horizontal-alignment: center;
                     overflow: elide;
@@ -296,7 +299,7 @@ export component TorrentManagerWindow inherits Window {
 
                 Text {
                     text: "Portable ~2.3 MB · Stored in %LOCALAPPDATA%\\dyi-lab\\tools · 0% CPU when idle";
-                    color: #64748b;
+                    color: Theme.text-dim;
                     font-size: 11px;
                     horizontal-alignment: center;
                 }
@@ -380,7 +383,7 @@ export component TorrentManagerWindow inherits Window {
                                 min-width: 0px;
                                 horizontal-stretch: 1;
                                 text: root.pending-name;
-                                color: #f8fafc;
+                                color: Theme.text-primary;
                                 font-size: 13.5px;
                                 font-weight: 750;
                                 vertical-alignment: center;
@@ -395,14 +398,14 @@ export component TorrentManagerWindow inherits Window {
                                 min-width: 0px;
                                 horizontal-stretch: 1;
                                 text: root.pending-tracker-info;
-                                color: #94a3b8;
+                                color: Theme.text-muted;
                                 font-size: 11px;
                                 overflow: elide;
                             }
 
                             if root.pending-info-hash != "": Text {
                                 text: "Hash: " + root.pending-info-hash;
-                                color: #64748b;
+                                color: Theme.text-dim;
                                 font-size: 10.5px;
                                 overflow: elide;
                                 max-width: 240px;
@@ -416,7 +419,7 @@ export component TorrentManagerWindow inherits Window {
 
                             Text {
                                 text: "Save to:";
-                                color: #94a3b8;
+                                color: Theme.text-muted;
                                 font-size: 11px;
                                 font-weight: 600;
                                 vertical-alignment: center;
@@ -462,7 +465,7 @@ export component TorrentManagerWindow inherits Window {
                         text: root.pending-loading-meta
                             ? "Fetching torrent file list..."
                             : ("Files (" + root.pending-files.length + ") · Selected " + root.pending-selected-size + " / " + root.pending-total-size);
-                        color: #cbd5e1;
+                        color: Theme.text-secondary;
                         font-size: 11.5px;
                         font-weight: 650;
                         vertical-alignment: center;
@@ -531,7 +534,7 @@ export component TorrentManagerWindow inherits Window {
 
                         Text {
                             text: "Wait a moment to pick individual files, or click Quick Start below to download immediately.";
-                            color: #64748b;
+                            color: Theme.text-dim;
                             font-size: 11px;
                             horizontal-alignment: center;
                         }
@@ -573,7 +576,7 @@ export component TorrentManagerWindow inherits Window {
                                         min-width: 0px;
                                         horizontal-stretch: 1;
                                         text: f.path;
-                                        color: f.selected ? #f1f5f9 : #64748b;
+                                        color: f.selected ? #f1f5f9 : Theme.text-dim;
                                         font-size: 11.5px;
                                         vertical-alignment: center;
                                         overflow: elide;
@@ -581,7 +584,7 @@ export component TorrentManagerWindow inherits Window {
 
                                     Text {
                                         text: f.size-text;
-                                        color: f.selected ? #94a3b8 : #475569;
+                                        color: f.selected ? Theme.text-muted : Theme.text-subtle;
                                         font-size: 11px;
                                         font-weight: 600;
                                         vertical-alignment: center;
@@ -642,7 +645,7 @@ export component TorrentManagerWindow inherits Window {
 
                         Text {
                             text: root.pending-selected-count > 0 ? "Start Download" : "Select >= 1 file";
-                            color: root.pending-selected-count > 0 ? #03150e : #64748b;
+                            color: root.pending-selected-count > 0 ? #03150e : Theme.text-dim;
                             font-size: 12px;
                             font-weight: 750;
                             horizontal-alignment: center;
@@ -705,8 +708,8 @@ export component TorrentManagerWindow inherits Window {
 
                     Rectangle { horizontal-stretch: 1; }
 
-                    IconLabel { icon: Icons.download; text: root.total-dl-speed; tint: root.active-count > 0 ? #34d399 : #64748b; }
-                    IconLabel { icon: Icons.upload; text: root.total-ul-speed; tint: root.active-count > 0 ? #34d399 : #64748b; }
+                    IconLabel { icon: Icons.download; text: root.total-dl-speed; tint: root.active-count > 0 ? #34d399 : Theme.text-dim; }
+                    IconLabel { icon: Icons.upload; text: root.total-ul-speed; tint: root.active-count > 0 ? #34d399 : Theme.text-dim; }
 
                     MgrChip {
                         width: 62px;
@@ -734,7 +737,7 @@ export component TorrentManagerWindow inherits Window {
 
                         Text {
                             text: root.total-count == 0 ? "No torrents in queue" : "No torrents match this filter";
-                            color: #cbd5e1;
+                            color: Theme.text-secondary;
                             font-size: 13px;
                             font-weight: 700;
                             horizontal-alignment: center;
@@ -742,7 +745,7 @@ export component TorrentManagerWindow inherits Window {
 
                         Text {
                             text: "Drag & drop a .torrent file onto DYI or this window · Paste Magnet · Enable Link Browser";
-                            color: #64748b;
+                            color: Theme.text-dim;
                             font-size: 11px;
                             horizontal-alignment: center;
                         }
@@ -798,7 +801,7 @@ export component TorrentManagerWindow inherits Window {
                                             ? #10b981
                                             : (t.status == "paused" ? #f59e0b
                                             : (t.status == "complete" ? #38bdf8
-                                            : (t.status == "error" ? #ef4444 : #64748b)));
+                                            : (t.status == "error" ? #ef4444 : Theme.text-dim)));
                                     }
 
                                     VerticalLayout {
@@ -810,7 +813,7 @@ export component TorrentManagerWindow inherits Window {
                                         Text {
                                             min-width: 0px;
                                             text: t.name;
-                                            color: #f8fafc;
+                                            color: Theme.text-primary;
                                             font-size: 12px;
                                             font-weight: 650;
                                             overflow: elide;
@@ -821,7 +824,7 @@ export component TorrentManagerWindow inherits Window {
 
                                             Text {
                                                 text: t.size-text;
-                                                color: #94a3b8;
+                                                color: Theme.text-muted;
                                                 font-size: 10px;
                                             }
 
@@ -835,7 +838,7 @@ export component TorrentManagerWindow inherits Window {
 
                                             if t.status == "active" && t.eta-text != "--": Text {
                                                 text: "ETA " + t.eta-text;
-                                                color: #64748b;
+                                                color: Theme.text-dim;
                                                 font-size: 10px;
                                             }
                                         }
@@ -884,7 +887,7 @@ export component TorrentManagerWindow inherits Window {
                                         border-width: 1px;
                                         border-color: Theme.btn-border;
 
-                                        Image { source: t.status == "active" ? Icons.pause : Icons.play; colorize: Theme.text-primary; width: 11px; height: 11px; image-fit: contain; }
+                                        Image { source: t.status == "active" ? Icons.pause : Icons.play; colorize: Theme.text-primary; width: 13.5px; height: 13.5px; image-fit: contain; }
 
                                         pp-ta := TouchArea {
                                             mouse-cursor: pointer;
@@ -901,7 +904,7 @@ export component TorrentManagerWindow inherits Window {
                                         border-width: 1px;
                                         border-color: rm-ta.has-hover ? #f8717166 : Theme.btn-border;
 
-                                        Image { source: Icons.close; colorize: rm-ta.has-hover ? #fecaca : Theme.text-secondary; width: 13.5px; height: 13.5px; image-fit: contain; }
+                                        Image { source: Icons.close; colorize: rm-ta.has-hover ? #fecaca : Theme.text-secondary; width: 16px; height: 16px; image-fit: contain; }
 
                                         rm-ta := TouchArea {
                                             mouse-cursor: pointer;
@@ -961,7 +964,7 @@ export component TorrentManagerWindow inherits Window {
                                     min-width: 0px;
                                     horizontal-stretch: 1;
                                     text: root.status-text;
-                                    color: #64748b;
+                                    color: Theme.text-dim;
                                     font-size: 10.5px;
                                     horizontal-alignment: right;
                                     vertical-alignment: center;
@@ -985,7 +988,7 @@ export component TorrentManagerWindow inherits Window {
                                 text: root.has-selected
                                     ? "Waiting for file list from torrent metadata..."
                                     : "Select a torrent above to inspect & toggle its files";
-                                color: #64748b;
+                                color: Theme.text-dim;
                                 font-size: 11.5px;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
@@ -1027,7 +1030,7 @@ export component TorrentManagerWindow inherits Window {
                                                 min-width: 0px;
                                                 horizontal-stretch: 1;
                                                 text: f.path;
-                                                color: f.selected ? #e2e8f0 : #64748b;
+                                                color: f.selected ? #e2e8f0 : Theme.text-dim;
                                                 font-size: 11px;
                                                 vertical-alignment: center;
                                                 overflow: elide;
@@ -1054,7 +1057,7 @@ export component TorrentManagerWindow inherits Window {
                                             Text {
                                                 width: 34px;
                                                 text: f.pct-text;
-                                                color: f.progress >= 0.999 ? #38bdf8 : #94a3b8;
+                                                color: f.progress >= 0.999 ? #38bdf8 : Theme.text-muted;
                                                 font-size: 10px;
                                                 font-weight: 700;
                                                 horizontal-alignment: right;
@@ -1064,7 +1067,7 @@ export component TorrentManagerWindow inherits Window {
                                             Text {
                                                 width: 62px;
                                                 text: f.size-text;
-                                                color: #64748b;
+                                                color: Theme.text-dim;
                                                 font-size: 10px;
                                                 horizontal-alignment: right;
                                                 vertical-alignment: center;
@@ -1085,7 +1088,7 @@ export component TorrentManagerWindow inherits Window {
                                 width: 100%;
                                 height: 100%;
                                 text: "Select a torrent above to view detailed info";
-                                color: #64748b;
+                                color: Theme.text-dim;
                                 font-size: 11.5px;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
@@ -1097,14 +1100,14 @@ export component TorrentManagerWindow inherits Window {
 
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    Text { width: 68px; text: "Name"; color: #64748b; font-size: 11px; font-weight: 600; }
-                                    Text { min-width: 0px; horizontal-stretch: 1; text: root.sel-name; color: #f8fafc; font-size: 11px; font-weight: 650; overflow: elide; }
+                                    Text { width: 68px; text: "Name"; color: Theme.text-dim; font-size: 11px; font-weight: 600; }
+                                    Text { min-width: 0px; horizontal-stretch: 1; text: root.sel-name; color: Theme.text-primary; font-size: 11px; font-weight: 650; overflow: elide; }
                                 }
 
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    Text { width: 68px; text: "Save Path"; color: #64748b; font-size: 11px; font-weight: 600; vertical-alignment: center; }
-                                    Text { min-width: 0px; horizontal-stretch: 1; text: root.sel-save-dir; color: #cbd5e1; font-size: 11px; vertical-alignment: center; overflow: elide; }
+                                    Text { width: 68px; text: "Save Path"; color: Theme.text-dim; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                    Text { min-width: 0px; horizontal-stretch: 1; text: root.sel-save-dir; color: Theme.text-secondary; font-size: 11px; vertical-alignment: center; overflow: elide; }
                                     MgrChip {
                                         width: 54px;
                                         height: 20px;
@@ -1115,18 +1118,18 @@ export component TorrentManagerWindow inherits Window {
 
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    Text { width: 68px; text: "InfoHash"; color: #64748b; font-size: 11px; font-weight: 600; }
+                                    Text { width: 68px; text: "InfoHash"; color: Theme.text-dim; font-size: 11px; font-weight: 600; }
                                     Text { min-width: 0px; horizontal-stretch: 1; text: root.sel-info-hash != "" ? root.sel-info-hash : "N/A (HTTP / Metadata pending)"; color: #93c5fd; font-size: 10.5px; overflow: elide; }
                                 }
 
                                 HorizontalLayout {
                                     spacing: 14px;
-                                    Text { text: "Status: " + root.sel-status; color: #cbd5e1; font-size: 11px; }
-                                    Text { text: "Size: " + root.sel-size; color: #cbd5e1; font-size: 11px; }
+                                    Text { text: "Status: " + root.sel-status; color: Theme.text-secondary; font-size: 11px; }
+                                    Text { text: "Size: " + root.sel-size; color: Theme.text-secondary; font-size: 11px; }
                                     IconLabel { icon: Icons.download; text: root.sel-dl-speed; tint: #34d399; }
                                     IconLabel { icon: Icons.upload; text: root.sel-ul-speed; tint: #34d399; }
                                     if root.sel-peers != "": Text { text: root.sel-peers; color: #93c5fd; font-size: 11px; }
-                                    Text { text: "ETA: " + root.sel-eta; color: #94a3b8; font-size: 11px; }
+                                    Text { text: "ETA: " + root.sel-eta; color: Theme.text-muted; font-size: 11px; }
                                 }
                             }
                         }

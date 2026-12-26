@@ -60,12 +60,35 @@ impl HotkeyKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClickMode {
+    Single = 0,
+    Double = 1,
+    Hold = 2,
+}
+
+impl ClickMode {
+    pub fn from_index(idx: i32) -> Self {
+        match idx {
+            1 => Self::Double,
+            2 => Self::Hold,
+            _ => Self::Single,
+        }
+    }
+
+    pub fn index(self) -> i32 {
+        self as i32
+    }
+}
+
 pub struct AutoclickEngine {
     running: Arc<AtomicBool>,
     generation: Arc<AtomicU64>,
     click_count: Arc<AtomicU32>,
     interval_ms: Arc<AtomicU32>,
     button_kind: Arc<AtomicU8>,
+    click_mode: Arc<AtomicU8>,
+    repeat_limit: Arc<AtomicU32>,
     jitter_enabled: Arc<AtomicBool>,
     hotkey_kind: HotkeyKind,
 }
@@ -78,6 +101,8 @@ impl AutoclickEngine {
             click_count: Arc::new(AtomicU32::new(0)),
             interval_ms: Arc::new(AtomicU32::new(100)),
             button_kind: Arc::new(AtomicU8::new(MouseButtonKind::Left as u8)),
+            click_mode: Arc::new(AtomicU8::new(ClickMode::Single as u8)),
+            repeat_limit: Arc::new(AtomicU32::new(0)),
             jitter_enabled: Arc::new(AtomicBool::new(true)),
             hotkey_kind: HotkeyKind::F6,
         }
@@ -106,6 +131,18 @@ impl AutoclickEngine {
 
     pub fn set_button_kind(&self, btn: MouseButtonKind) {
         self.button_kind.store(btn as u8, Ordering::Relaxed);
+    }
+
+    pub fn set_click_mode(&self, mode: ClickMode) {
+        self.click_mode.store(mode as u8, Ordering::Relaxed);
+    }
+
+    pub fn set_repeat_limit(&self, limit: u32) {
+        self.repeat_limit.store(limit, Ordering::Relaxed);
+    }
+
+    pub fn repeat_limit(&self) -> u32 {
+        self.repeat_limit.load(Ordering::Relaxed)
     }
 
     pub fn jitter_enabled(&self) -> bool {
@@ -151,6 +188,8 @@ impl AutoclickEngine {
         let counter = self.click_count.clone();
         let interval = self.interval_ms.clone();
         let button = self.button_kind.clone();
+        let mode = self.click_mode.clone();
+        let limit = self.repeat_limit.clone();
         let jitter = self.jitter_enabled.clone();
 
         std::thread::Builder::new()
@@ -165,12 +204,40 @@ impl AutoclickEngine {
                 // Tiny 120ms grace delay when starting from UI button so user releases mouse
                 std::thread::sleep(Duration::from_millis(120));
 
+                let initial_mode = ClickMode::from_index(mode.load(Ordering::Relaxed) as i32);
+                let initial_btn = MouseButtonKind::from_index(button.load(Ordering::Relaxed) as i32);
+                if initial_mode == ClickMode::Hold {
+                    if running.load(Ordering::Acquire)
+                        && generation.load(Ordering::Acquire) == my_gen
+                    {
+                        send_mouse_edge(initial_btn, true);
+                        counter.fetch_add(1, Ordering::Relaxed);
+                        while running.load(Ordering::Acquire)
+                            && generation.load(Ordering::Acquire) == my_gen
+                        {
+                            std::thread::sleep(Duration::from_millis(25));
+                        }
+                        send_mouse_edge(initial_btn, false);
+                    }
+                    return;
+                }
+
                 while running.load(Ordering::Acquire)
                     && generation.load(Ordering::Acquire) == my_gen
                 {
                     let btn = MouseButtonKind::from_index(button.load(Ordering::Relaxed) as i32);
+                    let cur_mode = ClickMode::from_index(mode.load(Ordering::Relaxed) as i32);
                     send_mouse_click(btn);
-                    counter.fetch_add(1, Ordering::Relaxed);
+                    if cur_mode == ClickMode::Double {
+                        std::thread::sleep(Duration::from_millis(18));
+                        send_mouse_click(btn);
+                    }
+                    let total = counter.fetch_add(1, Ordering::Relaxed) + 1;
+                    let max_n = limit.load(Ordering::Relaxed);
+                    if max_n > 0 && total >= max_n {
+                        running.store(false, Ordering::Release);
+                        break;
+                    }
 
                     let base_ms = interval.load(Ordering::Relaxed).clamp(10, 1000) as i64;
                     let wait_ms = if jitter.load(Ordering::Relaxed) {
@@ -205,6 +272,45 @@ impl AutoclickEngine {
         self.generation.fetch_add(1, Ordering::AcqRel);
     }
 }
+
+#[cfg(windows)]
+fn send_mouse_edge(button: MouseButtonKind, down: bool) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+        MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+        MOUSEINPUT,
+    };
+
+    let flag = match (button, down) {
+        (MouseButtonKind::Left, true) => MOUSEEVENTF_LEFTDOWN,
+        (MouseButtonKind::Left, false) => MOUSEEVENTF_LEFTUP,
+        (MouseButtonKind::Right, true) => MOUSEEVENTF_RIGHTDOWN,
+        (MouseButtonKind::Right, false) => MOUSEEVENTF_RIGHTUP,
+        (MouseButtonKind::Middle, true) => MOUSEEVENTF_MIDDLEDOWN,
+        (MouseButtonKind::Middle, false) => MOUSEEVENTF_MIDDLEUP,
+    };
+
+    let input = [INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx: 0,
+                dy: 0,
+                mouseData: 0,
+                dwFlags: flag,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }];
+
+    unsafe {
+        SendInput(&input, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+#[cfg(not(windows))]
+fn send_mouse_edge(_button: MouseButtonKind, _down: bool) {}
 
 #[cfg(windows)]
 fn send_mouse_click(button: MouseButtonKind) {

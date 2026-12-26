@@ -58,6 +58,50 @@ export global Icons {
     out property <image> shape-7: @image-url("../icons/shape-7.svg");
     out property <image> devices: @image-url("../icons/devices.svg");
     out property <image> sun: @image-url("../icons/sun.svg");
+    out property <image> cpu: @image-url("../icons/cpu.svg");
+    out property <image> qr-code: @image-url("../icons/qr-code.svg");
+    out property <image> pointer-click: @image-url("../icons/pointer-click.svg");
+    out property <image> scan-text: @image-url("../icons/scan-text.svg");
+    out property <image> film: @image-url("../icons/film.svg");
+    out property <image> smartphone: @image-url("../icons/smartphone.svg");
+    out property <image> cloud: @image-url("../icons/cloud.svg");
+    out property <image> chevron-down: @image-url("../icons/chevron-down.svg");
+    out property <image> crop: @image-url("../icons/crop.svg");
+    out property <image> eye: @image-url("../icons/eye.svg");
+    out property <image> eye-off: @image-url("../icons/eye-off.svg");
+    out property <image> alert-triangle: @image-url("../icons/alert-triangle.svg");
+    out property <image> file-plus: @image-url("../icons/file-plus.svg");
+    out property <image> trash-2: @image-url("../icons/trash-2.svg");
+    out property <image> audio-lines: @image-url("../icons/audio-lines.svg");
+    out property <image> clock: @image-url("../icons/clock.svg");
+    out property <image> link: @image-url("../icons/link.svg");
+    out property <image> lock: @image-url("../icons/lock.svg");
+    out property <image> moon: @image-url("../icons/moon.svg");
+    out property <image> bluetooth: @image-url("../icons/bluetooth.svg");
+    out property <image> globe: @image-url("../icons/globe.svg");
+    out property <image> file-text: @image-url("../icons/file-text.svg");
+    out property <image> sliders: @image-url("../icons/sliders.svg");
+    out property <image> layout-panel-top: @image-url("../icons/layout-panel-top.svg");
+    out property <image> panel-bottom: @image-url("../icons/panel-bottom.svg");
+    out property <image> grid-2x2: @image-url("../icons/grid-2x2.svg");
+    out property <image> keyboard: @image-url("../icons/keyboard.svg");
+    out property <image> shield: @image-url("../icons/shield.svg");
+    out property <image> loader-2: @image-url("../icons/loader-2.svg");
+    out property <image> arrow-up-down: @image-url("../icons/arrow-up-down.svg");
+    out property <image> wifi-off: @image-url("../icons/wifi-off.svg");
+    out property <image> search-x: @image-url("../icons/search-x.svg");
+    out property <image> square: @image-url("../icons/square.svg");
+    out property <image> sliders-vertical: @image-url("../icons/sliders-vertical.svg");
+    out property <image> mic: @image-url("../icons/mic.svg");
+    out property <image> mic-off: @image-url("../icons/mic-off.svg");
+    out property <image> mouse: @image-url("../icons/mouse.svg");
+    out property <image> headphones: @image-url("../icons/headphones.svg");
+    out property <image> gamepad-2: @image-url("../icons/gamepad-2.svg");
+    out property <image> arrow-right: @image-url("../icons/arrow-right.svg");
+    out property <image> folder-plus: @image-url("../icons/folder-plus.svg");
+    out property <image> gpu: @image-url("../icons/gpu.svg");
+    out property <image> memory-stick: @image-url("../icons/memory-stick.svg");
+    out property <image> hard-drive: @image-url("../icons/hard-drive.svg");
 }
 
 export component IconLabel inherits Rectangle {
@@ -66,7 +110,7 @@ export component IconLabel inherits Rectangle {
     in property <color> tint: #e2e8f0;
     in property <length> font-size: 11px;
     in property <int> font-weight: 600;
-    in property <length> icon-size: 13px;
+    in property <length> icon-size: 15.5px;
 
     HorizontalLayout {
         alignment: center;
@@ -81,6 +125,8 @@ export component IconLabel inherits Rectangle {
         }
         if root.text != "": Text {
             text: root.text;
+            min-width: 0px;
+            overflow: elide;
             color: root.tint;
             font-size: root.font-size;
             font-weight: root.font-weight;

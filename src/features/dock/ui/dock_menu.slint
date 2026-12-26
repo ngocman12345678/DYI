@@ -4,9 +4,10 @@ import { Theme } from "shared/theme.slint";
 component MenuIcon inherits Image {
     in property <int> kind;
     in property <color> stroke-color;
-    width: 16px;
-    height: 16px;
-    source: [Icons.window, Icons.top, Icons.add, Icons.pin, Icons.folder, Icons.close, Icons.settings, Icons.activity, Icons.end, Icons.power, Icons.reset][root.kind];
+    in property <length> icon-size: 17px;
+    width: root.icon-size;
+    height: root.icon-size;
+    source: [Icons.window, Icons.top, Icons.add, Icons.pin, Icons.folder, Icons.close, Icons.settings, Icons.activity, Icons.end, Icons.power, Icons.reset, Icons.lock, Icons.moon][root.kind];
     colorize: root.stroke-color;
     image-fit: contain;
 }
@@ -17,13 +18,16 @@ component MenuItemButton inherits Rectangle {
     in property <string> badge: "";
     in property <bool> active: false;
     in property <bool> danger: false;
+    in property <length> item-height: 33px;
+    in property <length> icon-size: 17px;
+    in property <length> text-size: 12px;
     callback clicked;
 
-    height: 33px;
+    height: root.item-height;
     border-radius: 8px;
     background: ta.has-hover
-        ? (root.danger ? #ef444444 : Theme.tab-chip-active)
-        : (root.active ? #3b82f630 : transparent);
+        ? #ffffff1f
+        : (root.active ? #ffffff14 : transparent);
 
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -33,21 +37,20 @@ component MenuItemButton inherits Rectangle {
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 10px;
-        spacing: 9px;
+        spacing: 8px;
 
         MenuIcon {
             kind: root.icon-kind;
+            icon-size: root.icon-size;
             y: (parent.height - self.height) * 0.5;
-            stroke-color: root.danger
-                ? #f87171
-                : (root.active ? #38bdf8 : (ta.has-hover ? #f8fafc : #94a3b8));
+            stroke-color: (root.active || ta.has-hover) ? #ffffff : Theme.text-secondary;
         }
 
         Text {
             text: root.label;
-            color: root.danger ? #fca5a5 : (root.active ? #93c5fd : #f1f5f9);
-            font-size: 13px;
-            font-weight: root.active ? 650 : 500;
+            color: (root.active || ta.has-hover) ? Theme.text-primary : Theme.text-secondary;
+            font-size: root.text-size;
+            font-weight: (root.active || ta.has-hover) ? 600 : 500;
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;
@@ -55,8 +58,8 @@ component MenuItemButton inherits Rectangle {
 
         if root.badge != "": Text {
             text: root.badge;
-            color: root.active ? #38bdf8 : #64748b;
-            font-size: 11px;
+            color: root.active ? Theme.text-primary : Theme.text-muted;
+            font-size: 10px;
             font-weight: 700;
             vertical-alignment: center;
         }
@@ -73,7 +76,7 @@ export component DockMenuWindow inherits Window {
 
     in property <bool> is-dock-bg-menu: false;
     in property <bool> power-menu: false;
-    callback request-power(bool);
+    callback request-power-action(int); // 0=Lock, 1=Sleep, 2=Restart, 3=Shutdown
     in property <string> app-name: "App";
     in property <bool> is-running: true;
     in property <bool> is-focused: false;
@@ -104,54 +107,92 @@ export component DockMenuWindow inherits Window {
         }
     }
 
-    // ─── A. DOCK EMPTY-AREA MENU (Compact, bottom-aligned right above Dock) ───
+    // ─── A. DOCK EMPTY-AREA / POWER MENU (pixel-matched to sv1_30 pm_31: 220px wide, r=16) ───
     if root.is-dock-bg-menu: Rectangle {
-        x: 16px;
-        y: parent.height - 126px;
-        width: parent.width - 32px;
-        height: 120px;
-        border-radius: 14px;
+        x: 6px;
+        y: parent.height - (root.power-menu ? 182px : 116px);
+        width: 220px;
+        height: root.power-menu ? 176px : 110px;
+        border-radius: 16px;
         background: Theme.menu-bg;
         border-width: Theme.is-glass ? 0px : 1px;
-        border-color: Theme.popup-border;
+        border-color: #ffffff1f;
+        clip: true;
 
         VerticalLayout {
             padding: 8px;
             spacing: 4px;
 
             HorizontalLayout {
-                height: 24px;
+                height: 18px;
                 padding-left: 8px;
                 padding-right: 8px;
 
                 Text {
-                    text: root.power-menu ? "Power options" : "Glass Dock";
+                    text: root.power-menu ? "HỆ THỐNG · NGUỒN" : "THANH DOCK";
                     color: Theme.text-muted;
-                    font-size: 11px;
-                    font-weight: 700;
+                    font-size: 10px;
+                    font-weight: 600;
                     vertical-alignment: center;
                 }
             }
 
-            Rectangle { height: 1px; background: Theme.divider; }
+            Rectangle { height: 1px; background: #ffffff14; }
 
-            MenuItemButton {
-                icon-kind: root.power-menu ? 10 : 7;
-                label: root.power-menu ? "Restart…" : "Task Manager";
-                clicked => {
-                    if (root.power-menu) { root.request-power(true); }
-                    else { root.action-open-task-manager(); }
-                }
+            if root.power-menu: MenuItemButton {
+                item-height: 30px;
+                icon-size: 15.5px;
+                text-size: 11px;
+                icon-kind: 11;
+                label: "Khóa màn hình (Win + L)";
+                active: true;
+                clicked => { root.request-power-action(0); }
             }
 
-            MenuItemButton {
-                icon-kind: root.power-menu ? 9 : 6;
-                label: root.power-menu ? "Shut down…" : "Settings";
-                danger: root.power-menu;
-                clicked => {
-                    if (root.power-menu) { root.request-power(false); }
-                    else { root.action-open-settings(); }
-                }
+            if root.power-menu: MenuItemButton {
+                item-height: 30px;
+                icon-size: 15.5px;
+                text-size: 11px;
+                icon-kind: 12;
+                label: "Ngủ (Sleep)";
+                clicked => { root.request-power-action(1); }
+            }
+
+            if root.power-menu: MenuItemButton {
+                item-height: 30px;
+                icon-size: 15.5px;
+                text-size: 11px;
+                icon-kind: 10;
+                label: "Khởi động lại";
+                clicked => { root.request-power-action(2); }
+            }
+
+            if root.power-menu: MenuItemButton {
+                item-height: 30px;
+                icon-size: 15.5px;
+                text-size: 11px;
+                icon-kind: 9;
+                label: "Tắt máy (Shutdown)";
+                danger: true;
+                clicked => { root.request-power-action(3); }
+            }
+
+            if !root.power-menu: MenuItemButton {
+                item-height: 30px;
+                icon-size: 15.5px;
+                text-size: 11px;
+                icon-kind: 7;
+                label: "Quản lý tác vụ";
+                clicked => { root.action-open-task-manager(); }
+            }
+
+            if !root.power-menu: MenuItemButton {
+                item-height: 30px;
+                icon-size: 15.5px;
+                text-size: 11px;
+                icon-kind: 6;
+                label: "Cài đặt";
+                clicked => { root.action-open-settings(); }
             }
         }
     }
@@ -166,9 +207,10 @@ export component DockMenuWindow inherits Window {
         background: Theme.menu-bg;
         border-width: Theme.is-glass ? 0px : 1px;
         border-color: Theme.popup-border;
+        clip: true;
 
         VerticalLayout {
-            padding: 8px;
+            padding: 6px;
             spacing: 2px;
 
             // Header
@@ -179,17 +221,17 @@ export component DockMenuWindow inherits Window {
                 spacing: 7px;
 
                 Rectangle {
-                    width: 8px;
-                    height: 8px;
+                    width: 6px;
+                    height: 6px;
                     y: (parent.height - self.height) * 0.5;
-                    border-radius: 4px;
-                    background: root.is-topmost ? #38bdf8 : (root.is-running ? #34d399 : #60a5fa);
+                    border-radius: 3px;
+                    background: root.is-running ? #ffffff : #71717a;
                 }
 
                 Text {
                     text: root.app-name;
-                    color: #f8fafc;
-                    font-size: 13.5px;
+                    color: Theme.text-primary;
+                    font-size: 12.5px;
                     font-weight: 700;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
@@ -197,62 +239,62 @@ export component DockMenuWindow inherits Window {
                 }
 
                 Text {
-                    text: root.is-running ? (root.is-topmost ? "TOP" : "LIVE") : "PIN";
-                    color: root.is-topmost ? #38bdf8 : (root.is-running ? #34d399 : #60a5fa);
-                    font-size: 10.5px;
+                    text: root.is-running ? (root.is-topmost ? "TRÊN" : "CHẠY") : "GHIM";
+                    color: Theme.text-secondary;
+                    font-size: 9.5px;
                     font-weight: 700;
                     vertical-alignment: center;
                 }
             }
 
-            Rectangle { height: 1px; background: Theme.divider; }
+            Rectangle { height: 1px; background: #ffffff14; }
 
             if root.is-running: MenuItemButton {
                 icon-kind: 0;
-                label: root.is-focused ? "Minimize Window" : "Bring to Front";
+                label: root.is-focused ? "Thu nhỏ cửa sổ" : "Đưa lên trước";
                 clicked => { root.action-focus-toggle(); }
             }
 
             if root.is-running: MenuItemButton {
                 icon-kind: 1;
-                label: "Always on Top";
-                badge: root.is-topmost ? "ON" : "OFF";
+                label: "Luôn ở trên cùng";
+                badge: root.is-topmost ? "BẬT" : "TẮT";
                 active: root.is-topmost;
                 clicked => { root.action-toggle-topmost(); }
             }
 
             if root.has-exe: MenuItemButton {
                 icon-kind: 2;
-                label: root.is-running ? "New Window" : "Launch App";
+                label: root.is-running ? "Cửa sổ mới" : "Mở ứng dụng";
                 clicked => { root.action-new-window(); }
             }
 
             if root.has-exe: MenuItemButton {
                 icon-kind: 3;
-                label: root.is-pinned ? "Unpin from Dock" : "Pin to Dock";
-                badge: root.is-pinned ? "PIN" : "";
+                label: root.is-pinned ? "Bỏ ghim khỏi Dock" : "Ghim vào Dock";
+                badge: root.is-pinned ? "GHIM" : "";
                 active: root.is-pinned;
                 clicked => { root.action-toggle-pin(); }
             }
 
             if root.has-exe: MenuItemButton {
                 icon-kind: 4;
-                label: "Open File Location";
+                label: "Mở vị trí tệp";
                 clicked => { root.action-open-location(); }
             }
 
-            if root.is-running: Rectangle { height: 1px; background: Theme.divider; }
+            if root.is-running: Rectangle { height: 1px; background: #ffffff14; }
 
             if root.is-running: MenuItemButton {
                 icon-kind: 5;
-                label: "Close Window";
+                label: "Đóng cửa sổ";
                 danger: true;
                 clicked => { root.action-close-window(); }
             }
 
             if root.is-running: MenuItemButton {
                 icon-kind: 8;
-                label: "End Task";
+                label: "Buộc dừng (End Task)";
                 badge: "KILL";
                 danger: true;
                 clicked => { root.action-end-task(); }

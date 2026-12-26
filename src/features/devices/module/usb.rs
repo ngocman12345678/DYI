@@ -1,18 +1,30 @@
 //! Pure Win32 USB & external drive enumeration and 1-click Safe Eject via IOCTL.
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct UsbDriveEntry {
     pub drive_letter: String, // e.g. "E:"
     pub root_path: String,    // e.g. "E:\\"
     pub label: String,        // e.g. "KINGSTON" or "USB Drive"
+    pub bus_label: String,    // e.g. "USB · Ổ E:" or "Ổ cứng USB · Ổ E:"
     pub capacity_text: String,
+    pub used_text: String,    // e.g. "42.8 / 64.0 GB"
+    pub used_ratio: f32,      // 0.0..=1.0
 }
 
 pub fn format_capacity(free_bytes: u64, total_bytes: u64) -> String {
     if total_bytes == 0 {
         return "0 B".to_string();
     }
-    format!("{} free / {}", fmt_size(free_bytes), fmt_size(total_bytes))
+    format!("Trống {} / {}", fmt_size(free_bytes), fmt_size(total_bytes))
+}
+
+pub fn format_used_capacity(free_bytes: u64, total_bytes: u64) -> (String, f32) {
+    if total_bytes == 0 {
+        return ("0 B".to_string(), 0.0);
+    }
+    let used = total_bytes.saturating_sub(free_bytes);
+    let ratio = (used as f64 / total_bytes as f64).clamp(0.0, 1.0) as f32;
+    (format!("{} / {}", fmt_size(used), fmt_size(total_bytes)), ratio)
 }
 
 fn fmt_size(bytes: u64) -> String {
@@ -36,7 +48,7 @@ fn fmt_size(bytes: u64) -> String {
 
 #[cfg(windows)]
 mod win_impl {
-    use super::{format_capacity, UsbDriveEntry};
+    use super::{format_capacity, format_used_capacity, UsbDriveEntry};
     use std::ffi::c_void;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{BOOL, CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
@@ -207,7 +219,7 @@ mod win_impl {
             let mut free_avail = 0u64;
             let mut total = 0u64;
             let mut total_free = 0u64;
-            let capacity_text = unsafe {
+            let (capacity_text, used_text, used_ratio) = unsafe {
                 if GetDiskFreeSpaceExW(
                     PCWSTR(root_w.as_ptr()),
                     Some(&mut free_avail),
@@ -216,17 +228,27 @@ mod win_impl {
                 )
                 .is_ok()
                 {
-                    format_capacity(free_avail, total)
+                    let (ut, ur) = format_used_capacity(free_avail, total);
+                    (format_capacity(free_avail, total), ut, ur)
                 } else {
-                    "Mounted".to_string()
+                    ("Đã gắn".to_string(), "Đã gắn".to_string(), 0.0)
                 }
+            };
+
+            let bus_label = if dtype == DRIVE_FIXED {
+                format!("USB SSD/HDD · Ổ {}:", letter)
+            } else {
+                format!("USB · Ổ {}:", letter)
             };
 
             out.push(UsbDriveEntry {
                 drive_letter: format!("{}:", letter),
                 root_path: root,
                 label,
+                bus_label,
                 capacity_text,
+                used_text,
+                used_ratio,
             });
         }
         out

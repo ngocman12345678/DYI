@@ -1,3 +1,6 @@
+mod power;
+pub use power::PowerSample;
+
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -6,16 +9,42 @@ use std::time::{Duration, Instant};
 const HISTORY_LEN: usize = 24;
 
 #[derive(Debug, Clone)]
+pub struct StaticHardwareSpecs {
+    pub cpu_cores: usize,
+    pub ram_speed_mts: Option<u32>,
+    pub disk_bus_tag: String,
+}
+
+impl Default for StaticHardwareSpecs {
+    fn default() -> Self {
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(0);
+        Self {
+            cpu_cores: if threads >= 2 { threads / 2 } else { threads },
+            ram_speed_mts: None,
+            disk_bus_tag: "SSD".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct SystemSnapshot {
     pub cpu_pct: f32,
+    pub cpu_cores: usize,
     pub ram_pct: f32,
     pub ram_used_gb: f32,
     pub ram_total_gb: f32,
+    pub ram_speed_mts: Option<u32>,
     pub gpu_pct: f32,
     pub disk_pct: f32,
+    pub disk_read_mbs: f32,
+    pub disk_write_mbs: f32,
+    pub disk_bus_tag: String,
     pub disk_c_used_gb: f32,
     pub disk_c_total_gb: f32,
     pub peak_pct: f32,
+    pub peak_total_watts: f32,
 
     pub cpu_spark_line: String,
     pub cpu_spark_fill: String,
@@ -25,22 +54,31 @@ pub struct SystemSnapshot {
     pub gpu_spark_fill: String,
     pub disk_spark_line: String,
     pub disk_spark_fill: String,
+
+    pub power: PowerSample,
 }
 
 impl Default for SystemSnapshot {
     fn default() -> Self {
         let flat_line = "M 0 26 L 100 26".to_string();
         let flat_fill = "M 0 28 L 0 26 L 100 26 L 100 28 Z".to_string();
+        let specs = StaticHardwareSpecs::default();
         Self {
             cpu_pct: 0.0,
+            cpu_cores: specs.cpu_cores,
             ram_pct: 0.0,
             ram_used_gb: 0.0,
             ram_total_gb: 0.0,
+            ram_speed_mts: specs.ram_speed_mts,
             gpu_pct: 0.0,
             disk_pct: 0.0,
+            disk_read_mbs: 0.0,
+            disk_write_mbs: 0.0,
+            disk_bus_tag: specs.disk_bus_tag,
             disk_c_used_gb: 0.0,
             disk_c_total_gb: 0.0,
             peak_pct: 0.0,
+            peak_total_watts: 0.0,
             cpu_spark_line: flat_line.clone(),
             cpu_spark_fill: flat_fill.clone(),
             ram_spark_line: flat_line.clone(),
@@ -49,6 +87,7 @@ impl Default for SystemSnapshot {
             gpu_spark_fill: flat_fill.clone(),
             disk_spark_line: flat_line,
             disk_spark_fill: flat_fill,
+            power: PowerSample::default(),
         }
     }
 }
@@ -186,6 +225,64 @@ fn disk_active_from_idle(idle_pct: f64) -> f64 {
 }
 
 #[cfg(windows)]
+fn parse_static_hw_line(line: &str) -> StaticHardwareSpecs {
+    let mut specs = StaticHardwareSpecs::default();
+    let parts: Vec<&str> = line.trim().split('|').collect();
+    if let Some(c) = parts.first().and_then(|s| s.trim().parse::<usize>().ok()) {
+        if c > 0 && c <= 256 {
+            specs.cpu_cores = c;
+        }
+    }
+    if let Some(r) = parts.get(1).and_then(|s| s.trim().parse::<u32>().ok()) {
+        if (400..=16000).contains(&r) {
+            specs.ram_speed_mts = Some(r);
+        }
+    }
+    if let Some(dt) = parts.get(2).map(|s| s.trim()) {
+        if !dt.is_empty() {
+            specs.disk_bus_tag = dt.to_string();
+        }
+    }
+    specs
+}
+
+#[cfg(windows)]
+fn probe_static_hardware_specs_once(target: Arc<Mutex<StaticHardwareSpecs>>) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::thread::Builder::new()
+        .name("dyi-sysmon-hwspecs".into())
+        .spawn(move || {
+            let mut cmd = std::process::Command::new("powershell");
+            cmd.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                "$c=(Get-CimInstance Win32_Processor -EA 0 | Measure-Object -Property NumberOfCores -Sum).Sum; \
+                 $r=(Get-CimInstance Win32_PhysicalMemory -EA 0 | Select-Object -First 1 -ExpandProperty ConfiguredClockSpeed); \
+                 $d=(Get-PhysicalDisk -EA 0 | Sort-Object DeviceId | Select-Object -First 1); \
+                 $dt=if($d.BusType -eq 'NVMe'){'NVMe'}elseif($d.MediaType -eq 'SSD'){'SSD'}elseif($d.MediaType -eq 'HDD'){'HDD'}else{'SSD'}; \
+                 Write-Output \"$c|$r|$dt\"",
+            ]);
+            cmd.creation_flags(CREATE_NO_WINDOW);
+            if let Ok(out) = cmd.output() {
+                if out.status.success() {
+                    let txt = String::from_utf8_lossy(&out.stdout);
+                    if let Some(line) = txt.lines().rev().find(|l| l.contains('|')) {
+                        let parsed = parse_static_hw_line(line);
+                        if let Ok(mut g) = target.lock() {
+                            *g = parsed;
+                        }
+                    }
+                }
+            }
+        })
+        .ok();
+}
+
+#[cfg(windows)]
 fn run_monitor_loop(
     shared: Arc<Mutex<SystemSnapshot>>,
     rev: Arc<AtomicU64>,
@@ -210,13 +307,20 @@ fn run_monitor_loop(
     unsafe {
         let mut query = 0isize;
         let pdh_ok = PdhOpenQueryW(PCWSTR::null(), 0, &mut query) == 0;
+        let power_mon = power::PowerMonitor::new();
+        let hw_specs = Arc::new(Mutex::new(StaticHardwareSpecs::default()));
+        probe_static_hardware_specs_once(hw_specs.clone());
 
         let mut cpu_counter = 0isize;
         let mut disk_counter = 0isize;
+        let mut disk_read_counter = 0isize;
+        let mut disk_write_counter = 0isize;
         let mut gpu_counter = 0isize;
 
         let mut has_cpu = false;
         let mut has_disk = false;
+        let mut has_disk_read = false;
+        let mut has_disk_write = false;
         let mut has_gpu = false;
 
         if pdh_ok {
@@ -242,6 +346,28 @@ fn run_monitor_loop(
                 has_disk = true;
             }
 
+            let disk_r_path = wide(r"\PhysicalDisk(_Total)\Disk Read Bytes/sec");
+            if PdhAddEnglishCounterW(
+                query,
+                PCWSTR(disk_r_path.as_ptr()),
+                0,
+                &mut disk_read_counter,
+            ) == 0
+            {
+                has_disk_read = true;
+            }
+
+            let disk_w_path = wide(r"\PhysicalDisk(_Total)\Disk Write Bytes/sec");
+            if PdhAddEnglishCounterW(
+                query,
+                PCWSTR(disk_w_path.as_ptr()),
+                0,
+                &mut disk_write_counter,
+            ) == 0
+            {
+                has_disk_write = true;
+            }
+
             let gpu_path = wide(r"\GPU Engine(*)\Utilization Percentage");
             if PdhAddEnglishCounterW(query, PCWSTR(gpu_path.as_ptr()), 0, &mut gpu_counter) == 0 {
                 has_gpu = true;
@@ -262,6 +388,7 @@ fn run_monitor_loop(
         let mut engine_totals: HashMap<String, f64> = HashMap::with_capacity(16);
         let mut disk_c_used_gb = 0.0_f32;
         let mut disk_c_total_gb = 0.0_f32;
+        let mut peak_total_watts = 0.0_f32;
         let mut last_disk_space_check: Option<Instant> = None;
 
         // Quick initial sleep so first real sample is ready fast (~350ms)
@@ -437,6 +564,32 @@ fn run_monitor_loop(
                 }
             }
 
+            // 4b. Live Disk Read/Write Throughput (MB/s)
+            let mut disk_read_mbs = 0.0_f32;
+            if has_disk_read {
+                let mut val = PDH_FMT_COUNTERVALUE::default();
+                if PdhGetFormattedCounterValue(disk_read_counter, PDH_FMT_DOUBLE, None, &mut val)
+                    == 0
+                {
+                    let bps = val.Anonymous.doubleValue;
+                    if bps.is_finite() && bps > 0.0 {
+                        disk_read_mbs = (bps / 1_048_576.0) as f32;
+                    }
+                }
+            }
+            let mut disk_write_mbs = 0.0_f32;
+            if has_disk_write {
+                let mut val = PDH_FMT_COUNTERVALUE::default();
+                if PdhGetFormattedCounterValue(disk_write_counter, PDH_FMT_DOUBLE, None, &mut val)
+                    == 0
+                {
+                    let bps = val.Anonymous.doubleValue;
+                    if bps.is_finite() && bps > 0.0 {
+                        disk_write_mbs = (bps / 1_048_576.0) as f32;
+                    }
+                }
+            }
+
             // 5. C: Drive capacity (GB) — refresh every 30s instead of every 1s
             let need_disk_check = last_disk_space_check
                 .map(|t| t.elapsed() >= Duration::from_secs(30))
@@ -472,18 +625,27 @@ fn run_monitor_loop(
             let (disk_spark_line, disk_spark_fill) = build_sparkline_paths(&disk_hist);
 
             let peak_pct = cpu_pct.max(ram_pct).max(gpu_pct).max(disk_pct);
+            let power = power_mon.sample(cpu_pct, gpu_pct, ram_pct, disk_pct);
+            peak_total_watts = peak_total_watts.max(power.total_watts);
+            let specs = hw_specs.lock().map(|g| g.clone()).unwrap_or_default();
 
             if let Ok(mut guard) = shared.lock() {
                 *guard = SystemSnapshot {
                     cpu_pct,
+                    cpu_cores: specs.cpu_cores,
                     ram_pct,
                     ram_used_gb,
                     ram_total_gb,
+                    ram_speed_mts: specs.ram_speed_mts,
                     gpu_pct,
                     disk_pct,
+                    disk_read_mbs,
+                    disk_write_mbs,
+                    disk_bus_tag: specs.disk_bus_tag,
                     disk_c_used_gb,
                     disk_c_total_gb,
                     peak_pct,
+                    peak_total_watts,
                     cpu_spark_line,
                     cpu_spark_fill,
                     ram_spark_line,
@@ -492,6 +654,7 @@ fn run_monitor_loop(
                     gpu_spark_fill,
                     disk_spark_line,
                     disk_spark_fill,
+                    power,
                 };
             }
             rev.fetch_add(1, Ordering::Release);

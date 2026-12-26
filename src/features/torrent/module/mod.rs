@@ -6,6 +6,7 @@ pub mod bencode;
 pub mod ipc;
 pub mod rpc;
 
+use std::collections::{HashMap, HashSet};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -41,6 +42,8 @@ pub enum TorrentCommand {
     InstallTools,
     /// Inspect a `.torrent` file (instant Bencode preview) or `magnet:?` (fetch metadata) or HTTP URL.
     InspectInput(String),
+    /// Same as `InspectInput`, opening Subview 1 inside Dynamic Island instead of TorrentManagerWindow.
+    InspectInputInIsland(String),
     /// Toggle a checkbox in the Add/Inspect modal (0-based row index in `pending_files`).
     TogglePendingFile(usize),
     SelectAllPendingFiles(bool),
@@ -51,6 +54,12 @@ pub enum TorrentCommand {
     QuickStartPending,
     CancelPendingAdd,
 
+    /// Bandwidth & Storage settings (dsv08_1c Subview 2)
+    SetDownloadLimitKbps(u32),
+    SetUploadLimitKbps(u32),
+    SetDefaultSaveDir(String),
+    SetAutoStopSeed(bool),
+
     /// Main manager list commands
     SetFilter(i32), // 0=All, 1=Active, 2=Paused, 3=Done
     SelectTaskByGid(String),
@@ -58,6 +67,9 @@ pub enum TorrentCommand {
     SelectNext,
     TogglePauseSelected,
     TogglePauseByGid(String),
+    StopSeedingByGid(String),
+    RetryTaskByGid(String),
+    TogglePauseAll,
     RemoveSelected,
     RemoveByGid(String),
     ToggleActiveFile(usize), // 1-based aria2 file index on currently selected torrent
@@ -71,17 +83,23 @@ pub enum TorrentCommand {
 pub struct TorrentTaskSnapshot {
     pub gid: String,
     pub name: String,
-    pub status: String, // "active" | "paused" | "waiting" | "complete" | "error"
+    pub status: String, // "active" | "seeding" | "paused" | "waiting" | "complete" | "error"
+    pub is_seeding: bool,
+    pub share_ratio: f32,
     pub progress: f32,
     pub pct_text: String,
     pub speed_text: String,
     pub up_speed_text: String,
     pub size_text: String,
+    pub total_size_only: String,
     pub peers_text: String,
     pub eta_text: String,
     pub info_hash: String,
     pub save_dir: String,
     pub file_path: String,
+    pub error_title: String,
+    pub error_detail: String,
+    pub error_badge: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -99,6 +117,8 @@ pub struct PendingAddSnapshot {
     pub active: bool,
     pub is_loading_meta: bool,
     pub is_magnet: bool,
+    pub raw_uri: String,
+    pub meta_peers: u32,
     pub name: String,
     pub info_hash: String,
     pub total_size_text: String,
@@ -114,6 +134,8 @@ impl Default for PendingAddSnapshot {
             active: false,
             is_loading_meta: false,
             is_magnet: false,
+            raw_uri: String::new(),
+            meta_peers: 0,
             name: String::new(),
             info_hash: String::new(),
             total_size_text: "0 B".to_string(),
@@ -133,6 +155,8 @@ pub struct TorrentSnapshot {
     pub browser_linked: bool,
     pub filter_mode: i32, // 0=All, 1=Active, 2=Paused, 3=Done
     pub active_count: usize,
+    pub seed_count: usize,
+    pub aggregate_active_pct: u32,
     pub total_count: usize,
     pub selected_index: usize,
     pub selected_gid: String,
@@ -140,23 +164,38 @@ pub struct TorrentSnapshot {
     pub total_ul_speed_text: String,
     pub status_text: String,
     pub open_manager_seq: u64,
+    pub open_add_subview_seq: u64,
+
+    // Bandwidth & Storage settings (dsv08_1c Subview 2)
+    pub dl_limit_kbps: u32,
+    pub ul_limit_kbps: u32,
+    pub auto_stop_seed: bool,
+    pub default_save_dir: String,
+    pub bt_port: u16,
 
     // Summary of currently selected task (used by compact DYI mini-HUD)
     pub has_task: bool,
     pub task_name: String,
     pub task_status: String,
+    pub task_is_seeding: bool,
+    pub task_share_ratio: f32,
     pub task_progress: f32,
     pub task_speed_text: String,
     pub task_size_text: String,
+    pub task_total_size_only: String,
     pub task_peers_text: String,
     pub task_eta_text: String,
     pub task_path: String,
     pub task_save_dir: String,
     pub task_info_hash: String,
     pub task_up_speed_text: String,
+    pub task_error_title: String,
+    pub task_error_detail: String,
+    pub task_error_badge: String,
 
     // Full manager lists
     pub tasks: Vec<TorrentTaskSnapshot>,
+    pub island_tasks: Vec<TorrentTaskSnapshot>,
     pub selected_files: Vec<TorrentFileSnapshot>,
     pub pending_add: PendingAddSnapshot,
 }
@@ -170,26 +209,41 @@ impl Default for TorrentSnapshot {
             browser_linked: false,
             filter_mode: 0,
             active_count: 0,
+            seed_count: 0,
+            aggregate_active_pct: 0,
             total_count: 0,
             selected_index: 0,
             selected_gid: String::new(),
             total_dl_speed_text: "0 B/s".to_string(),
             total_ul_speed_text: "0 B/s".to_string(),
-            status_text: "Drop .torrent onto DYI, paste Magnet, or click Manager".to_string(),
+            status_text: "Dán link Magnet hoặc kéo thả tệp .torrent".to_string(),
             open_manager_seq: 0,
+            open_add_subview_seq: 0,
+            dl_limit_kbps: 0,
+            ul_limit_kbps: 5120,
+            auto_stop_seed: true,
+            default_save_dir: load_last_save_dir(),
+            bt_port: 6881,
             has_task: false,
             task_name: String::new(),
             task_status: String::new(),
+            task_is_seeding: false,
+            task_share_ratio: 0.0,
             task_progress: 0.0,
             task_speed_text: "0 B/s".to_string(),
             task_size_text: "0 B".to_string(),
+            task_total_size_only: "0 B".to_string(),
             task_peers_text: String::new(),
             task_eta_text: "--".to_string(),
             task_path: String::new(),
             task_save_dir: String::new(),
             task_info_hash: String::new(),
             task_up_speed_text: "0 B/s".to_string(),
+            task_error_title: String::new(),
+            task_error_detail: String::new(),
+            task_error_badge: String::new(),
             tasks: Vec::new(),
+            island_tasks: Vec::new(),
             selected_files: Vec::new(),
             pending_add: PendingAddSnapshot::default(),
         }
@@ -315,8 +369,20 @@ pub fn format_eta(remaining_bytes: u64, bps: u64) -> String {
     let sec = remaining_bytes / bps;
     if sec >= 3600 {
         format!("{}h {:02}m", sec / 3600, (sec % 3600) / 60)
+    } else if sec >= 60 {
+        format!("{}m {:02}s", sec / 60, sec % 60)
     } else {
-        format!("{:02}:{:02}", sec / 60, sec % 60)
+        format!("{}s", sec.max(1))
+    }
+}
+
+pub fn format_limit_kbps(kbps: u32) -> String {
+    if kbps == 0 {
+        "Không giới hạn".to_string()
+    } else if kbps >= 1024 {
+        format!("{:.1} MB/s", kbps as f64 / 1024.0)
+    } else {
+        format!("{} KB/s", kbps)
     }
 }
 
@@ -424,16 +490,35 @@ struct AriaDaemon {
     secret: String,
 }
 
+#[derive(Clone)]
+struct DaemonPrefs {
+    dl_limit_kbps: u32,
+    ul_limit_kbps: u32,
+    auto_stop_seed: bool,
+    save_dir: String,
+    bt_port: u16,
+}
+
 impl AriaDaemon {
-    fn start(aria2_exe: &Path) -> Result<Self, String> {
-        let port = pick_free_rpc_port().ok_or_else(|| "No free local RPC port".to_string())?;
+    fn start(aria2_exe: &Path, prefs: &DaemonPrefs) -> Result<Self, String> {
+        let port = pick_free_rpc_port().ok_or_else(|| "Không tìm thấy cổng RPC trống".to_string())?;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(42);
         let secret = format!("gi{:016x}", now ^ ((std::process::id() as u64) << 32));
-        let dl_dir = TorrentController::downloads_dir();
         let dht_file = tools_dir().join("dht.dat");
+        let dl_lim = if prefs.dl_limit_kbps == 0 {
+            "0".to_string()
+        } else {
+            format!("{}K", prefs.dl_limit_kbps)
+        };
+        let ul_lim = if prefs.ul_limit_kbps == 0 {
+            "0".to_string()
+        } else {
+            format!("{}K", prefs.ul_limit_kbps)
+        };
+        let seed_ratio = if prefs.auto_stop_seed { "1.0" } else { "0.0" };
 
         let mut c = hidden_cmd(aria2_exe);
         c.args([
@@ -444,13 +529,17 @@ impl AriaDaemon {
             "--enable-dht=true",
             "--enable-dht6=false",
             "--dht-entry-point=router.bittorrent.com:6881",
+            &format!("--listen-port={}", prefs.bt_port),
+            &format!("--dht-listen-port={}", prefs.bt_port),
             &format!("--dht-file-path={}", dht_file.to_string_lossy()),
             "--bt-enable-lpd=true",
             "--enable-peer-exchange=true",
             "--bt-save-metadata=false",
             "--rpc-save-upload-metadata=false",
             "--follow-torrent=true",
-            "--seed-time=0",
+            &format!("--seed-ratio={}", seed_ratio),
+            &format!("--max-overall-download-limit={}", dl_lim),
+            &format!("--max-overall-upload-limit={}", ul_lim),
             "--bt-max-peers=50",
             "--disk-cache=8M",
             "--max-download-result=32",
@@ -462,7 +551,7 @@ impl AriaDaemon {
             "--auto-file-renaming=true",
             "--file-allocation=none",
             "--console-log-level=error",
-            &format!("--dir={}", dl_dir.to_string_lossy()),
+            &format!("--dir={}", prefs.save_dir),
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -470,12 +559,12 @@ impl AriaDaemon {
 
         let mut child = c
             .spawn()
-            .map_err(|e| format!("Failed to start aria2c: {}", e))?;
+            .map_err(|e| format!("Không thể khởi chạy aria2c: {}", e))?;
         platform::assign_child_to_job(&child);
 
         for _ in 0..25 {
             if let Ok(Some(_)) = child.try_wait() {
-                return Err("aria2c exited immediately on startup".to_string());
+                return Err("aria2c thoát đột ngột khi khởi động".to_string());
             }
             if rpc::rpc_call(port, &secret, "getVersion", "").is_ok() {
                 return Ok(Self {
@@ -489,7 +578,27 @@ impl AriaDaemon {
 
         let _ = child.kill();
         let _ = child.wait();
-        Err("Timed out waiting for aria2c RPC".to_string())
+        Err("Quá thời gian chờ kết nối aria2c RPC".to_string())
+    }
+
+    fn apply_global_limits(&self, prefs: &DaemonPrefs) {
+        let dl = if prefs.dl_limit_kbps == 0 {
+            "0".to_string()
+        } else {
+            format!("{}K", prefs.dl_limit_kbps)
+        };
+        let ul = if prefs.ul_limit_kbps == 0 {
+            "0".to_string()
+        } else {
+            format!("{}K", prefs.ul_limit_kbps)
+        };
+        let params = format!(
+            r#"{{"max-overall-download-limit":"{}","max-overall-upload-limit":"{}","dir":"{}"}}"#,
+            dl,
+            ul,
+            rpc::escape_json_str(&prefs.save_dir)
+        );
+        let _ = rpc::rpc_call(self.port, &self.secret, "changeGlobalOption", &params);
     }
 
     fn shutdown(mut self) {
@@ -503,6 +612,12 @@ impl AriaDaemon {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+#[derive(Clone)]
+enum RetrySource {
+    Uri { uri: String, save_dir: String },
+    TorrentBytes { raw_bytes: Vec<u8>, save_dir: String, select_spec: String },
 }
 
 fn pick_free_rpc_port() -> Option<u16> {
@@ -522,6 +637,8 @@ enum PendingSource {
 
 struct PendingAddState {
     source: PendingSource,
+    raw_uri: String,
+    meta_peers: u32,
     name: String,
     info_hash: String,
     total_bytes: u64,
@@ -558,15 +675,17 @@ impl PendingAddState {
             active: true,
             is_loading_meta,
             is_magnet,
+            raw_uri: self.raw_uri.clone(),
+            meta_peers: self.meta_peers,
             name: self.name.clone(),
             info_hash: self.info_hash.clone(),
             total_size_text: if self.total_bytes > 0 {
                 format_bytes(self.total_bytes)
             } else {
-                "Fetching...".to_string()
+                "Đang tải...".to_string()
             },
             selected_size_text: if self.files.is_empty() {
-                "—".to_string()
+                "0 B".to_string()
             } else {
                 format_bytes(selected_bytes)
             },
@@ -580,6 +699,7 @@ impl PendingAddState {
 fn ensure_daemon<'a>(
     aria2_exe: &Option<PathBuf>,
     daemon: &'a mut Option<AriaDaemon>,
+    prefs: &DaemonPrefs,
     shared: &Arc<Mutex<TorrentSnapshot>>,
     rev: &Arc<AtomicU64>,
 ) -> Result<&'a AriaDaemon, String> {
@@ -590,10 +710,10 @@ fn ensure_daemon<'a>(
     }
     if daemon.is_none() {
         let Some(ref exe) = aria2_exe else {
-            return Err("Install aria2c first (1-click in Torrent tab)".to_string());
+            return Err("Hãy cài aria2c trước (1-click trong tab Torrent)".to_string());
         };
-        set_status(shared, rev, "Starting BitTorrent engine...");
-        *daemon = Some(AriaDaemon::start(exe)?);
+        set_status(shared, rev, "Đang khởi động động cơ BitTorrent...");
+        *daemon = Some(AriaDaemon::start(exe, prefs)?);
     }
     Ok(daemon.as_ref().expect("daemon initialized"))
 }
@@ -656,17 +776,30 @@ fn run_torrent_worker(
     let mut selected_gid = String::new();
     let mut filter_mode: i32 = 0;
     let mut pending: Option<PendingAddState> = None;
-    let mut last_save_dir = load_last_save_dir();
+    let mut prefs = DaemonPrefs {
+        dl_limit_kbps: 0,
+        ul_limit_kbps: 5120,
+        auto_stop_seed: true,
+        save_dir: load_last_save_dir(),
+        bt_port: 6881,
+    };
+    let mut task_sources: HashMap<String, RetrySource> = HashMap::new();
+    let mut stopped_seed_gids: HashSet<String> = HashSet::new();
     let mut browser_linked = assoc::is_browser_linked();
     let mut idle_since: Option<Instant> = None;
 
     if let Ok(mut g) = shared.lock() {
         g.tools_installed = aria2_exe.is_some();
         g.browser_linked = browser_linked;
+        g.dl_limit_kbps = prefs.dl_limit_kbps;
+        g.ul_limit_kbps = prefs.ul_limit_kbps;
+        g.auto_stop_seed = prefs.auto_stop_seed;
+        g.default_save_dir = prefs.save_dir.clone();
+        g.bt_port = prefs.bt_port;
         g.status_text = if aria2_exe.is_some() {
-            "Drop .torrent onto DYI, paste Magnet, or open Manager".to_string()
+            "Kéo thả file .torrent hoặc dán link Magnet".to_string()
         } else {
-            "Click Install aria2c (2.3 MB) for BitTorrent & Fast DL".to_string()
+            "Nhấn Cài aria2c (~2.3 MB) để tải BitTorrent tốc độ cao".to_string()
         };
     }
     rev.fetch_add(1, Ordering::Release);
@@ -684,8 +817,8 @@ fn run_torrent_worker(
                     let param = format!(r#""{}""#, rpc::escape_json_str(meta_gid));
                     if let Ok(resp) = rpc::rpc_call(d.port, &d.secret, "tellStatus", &param) {
                         if let Some(meta_task) = rpc::parse_aria_single_task(&resp) {
+                            p.meta_peers = meta_task.peers;
                             if let Some(child_gid) = meta_task.followed_by {
-                                // Metadata arrived! Load the paused real torrent's file list
                                 let c_param = format!(r#""{}""#, rpc::escape_json_str(&child_gid));
                                 if let Ok(c_resp) =
                                     rpc::rpc_call(d.port, &d.secret, "tellStatus", &c_param)
@@ -716,8 +849,18 @@ fn run_torrent_worker(
                                             })
                                             .collect();
                                         p.tracker_info =
-                                            format!("{} files · Magnet", p.files.len());
+                                            format!("{} tệp · Magnet", p.files.len());
                                         *paused_gid = Some(child_gid.clone());
+
+                                        if !p.raw_uri.is_empty() {
+                                            task_sources.insert(
+                                                child_gid.clone(),
+                                                RetrySource::Uri {
+                                                    uri: p.raw_uri.clone(),
+                                                    save_dir: p.save_dir.clone(),
+                                                },
+                                            );
+                                        }
 
                                         if quick_start {
                                             let _ = rpc::rpc_call(
@@ -736,9 +879,9 @@ fn run_torrent_worker(
                                     &shared,
                                     &rev,
                                     &format!(
-                                        "Metadata failed: {}",
+                                        "Lỗi lấy metadata: {}",
                                         if meta_task.error_message.is_empty() {
-                                            "no peers found"
+                                            "không tìm thấy peers"
                                         } else {
                                             &meta_task.error_message
                                         }
@@ -772,7 +915,10 @@ fn run_torrent_worker(
         }
 
         // 3. Auto-shutdown aria2c after 90s idle (no pending modal, no active/paused downloads)
-        let has_unfinished = pending.is_some() || tasks.iter().any(|t| !t.is_finished());
+        let has_unfinished = pending.is_some()
+            || tasks
+                .iter()
+                .any(|t| !t.is_finished() && !stopped_seed_gids.contains(&t.gid));
         if daemon.is_some() && !has_unfinished {
             let started = idle_since.get_or_insert_with(Instant::now);
             if started.elapsed() >= Duration::from_secs(ARIA_IDLE_SHUTDOWN_SECS) {
@@ -783,7 +929,7 @@ fn run_torrent_worker(
                 set_status(
                     &shared,
                     &rev,
-                    "Engine sleeping (0 MB RAM) — drop .torrent or Magnet to wake",
+                    "Động cơ tạm ngủ (0 MB RAM) — thả .torrent hoặc dán Magnet để chạy",
                 );
             }
         } else {
@@ -794,10 +940,12 @@ fn run_torrent_worker(
             &shared,
             &rev,
             &tasks,
+            &stopped_seed_gids,
             &mut selected_gid,
             filter_mode,
             daemon.is_some(),
             browser_linked,
+            &prefs,
             pending.as_ref(),
         );
 
@@ -831,7 +979,7 @@ fn run_torrent_worker(
                                 g.tools_installed = aria2_exe.is_some();
                                 g.is_installing = false;
                                 g.status_text =
-                                    "aria2c installed! Drop .torrent or paste Magnet".to_string();
+                                    "Đã cài aria2c! Thả tệp .torrent hoặc dán link Magnet".to_string();
                             }
                             rev.fetch_add(1, Ordering::Release);
                         }
@@ -844,17 +992,18 @@ fn run_torrent_worker(
                         }
                     }
                 }
-                TorrentCommand::InspectInput(raw) => {
+                TorrentCommand::InspectInput(ref raw)
+                | TorrentCommand::InspectInputInIsland(ref raw) => {
+                    let in_island = matches!(cmd, TorrentCommand::InspectInputInIsland(_));
                     let input = raw.trim().trim_matches('"');
                     if input.is_empty() {
                         set_status(
                             &shared,
                             &rev,
-                            "Clipboard is empty — copy a Magnet or URL first",
+                            "Clipboard trống — hãy sao chép link Magnet hoặc URL trước",
                         );
                         continue;
                     }
-                    // Cancel any previously abandoned pending magnet stage
                     cleanup_pending_magnet(&daemon, &mut pending);
 
                     if input.to_ascii_lowercase().ends_with(".torrent") && Path::new(input).is_file()
@@ -864,7 +1013,7 @@ fn run_torrent_worker(
                             set_status(
                                 &shared,
                                 &rev,
-                                "Rejected .torrent larger than 16 MB safety limit",
+                                "Tệp .torrent vượt quá giới hạn an toàn 16 MB",
                             );
                             continue;
                         }
@@ -875,7 +1024,7 @@ fn run_torrent_worker(
                         }) {
                             Ok((raw_bytes, meta)) => {
                                 let tracker_info = format!(
-                                    "{} files · {} trackers{}",
+                                    "{} tệp · {} trackers{}",
                                     meta.files.len(),
                                     meta.tracker_count,
                                     if meta.piece_length > 0 {
@@ -886,33 +1035,39 @@ fn run_torrent_worker(
                                 );
                                 pending = Some(PendingAddState {
                                     source: PendingSource::TorrentBytes { raw_bytes },
+                                    raw_uri: input.to_string(),
+                                    meta_peers: 0,
                                     name: meta.name,
                                     info_hash: meta.info_hash,
                                     total_bytes: meta.total_bytes,
-                                    save_dir: last_save_dir.clone(),
+                                    save_dir: prefs.save_dir.clone(),
                                     tracker_info,
                                     files: meta.files,
                                 });
-                                bump_open_manager(&shared, &rev);
+                                if in_island {
+                                    bump_open_add_subview(&shared, &rev);
+                                } else {
+                                    bump_open_manager(&shared, &rev);
+                                }
                             }
                             Err(e) => {
-                                set_status(&shared, &rev, &format!("Invalid .torrent file: {}", e));
+                                set_status(&shared, &rev, &format!("Tệp .torrent không hợp lệ: {}", e));
                             }
                         }
                     } else if input.starts_with("magnet:?") {
-                        match ensure_daemon(&aria2_exe, &mut daemon, &shared, &rev) {
+                        match ensure_daemon(&aria2_exe, &mut daemon, &prefs, &shared, &rev) {
                             Ok(d) => {
                                 let opts = format!(
                                     r#"["{}"],{{"pause-metadata":"true","dir":"{}"}}"#,
                                     rpc::escape_json_str(input),
-                                    rpc::escape_json_str(&last_save_dir)
+                                    rpc::escape_json_str(&prefs.save_dir)
                                 );
                                 match rpc::rpc_call(d.port, &d.secret, "addUri", &opts) {
                                     Ok(resp) => {
                                         if let Some(meta_gid) = rpc::parse_aria_result_string(&resp)
                                         {
                                             let dn = rpc::extract_magnet_dn(input).unwrap_or_else(
-                                                || "Fetching Magnet Metadata...".to_string(),
+                                                || "Đang lấy thông tin Magnet...".to_string(),
                                             );
                                             pending = Some(PendingAddState {
                                                 source: PendingSource::Magnet {
@@ -920,26 +1075,31 @@ fn run_torrent_worker(
                                                     paused_gid: None,
                                                     quick_start: false,
                                                 },
+                                                raw_uri: input.to_string(),
+                                                meta_peers: 0,
                                                 name: dn,
                                                 info_hash: extract_magnet_btih(input)
                                                     .unwrap_or_default(),
                                                 total_bytes: 0,
-                                                save_dir: last_save_dir.clone(),
-                                                tracker_info: "Fetching file list from peers..."
+                                                save_dir: prefs.save_dir.clone(),
+                                                tracker_info: "Đang tải metadata từ DHT & Tracker..."
                                                     .to_string(),
                                                 files: Vec::new(),
                                             });
-                                            bump_open_manager(&shared, &rev);
+                                            if in_island {
+                                                bump_open_add_subview(&shared, &rev);
+                                            } else {
+                                                bump_open_manager(&shared, &rev);
+                                            }
                                         }
                                     }
                                     Err(e) => {
-                                        set_status(&shared, &rev, &format!("Magnet error: {}", e))
+                                        set_status(&shared, &rev, &format!("Lỗi Magnet: {}", e))
                                     }
                                 }
                             }
                             Err(e) => {
                                 set_status(&shared, &rev, &e);
-                                bump_open_manager(&shared, &rev);
                             }
                         }
                     } else if input.starts_with("http://")
@@ -947,38 +1107,44 @@ fn run_torrent_worker(
                         || input.starts_with("ftp://")
                     {
                         if let Some(free) =
-                            platform::available_disk_space_bytes(Path::new(&last_save_dir))
+                            platform::available_disk_space_bytes(Path::new(&prefs.save_dir))
                         {
                             if free < MIN_FREE_DISK_BYTES {
                                 set_status(
                                     &shared,
                                     &rev,
-                                    "Low disk space (<256 MB free) — download blocked",
+                                    "Không đủ dung lượng ổ đĩa (<256 MB trống)",
                                 );
                                 continue;
                             }
                         }
-                        // Direct HTTP/HTTPS fast 16x download -> starts immediately
-                        match ensure_daemon(&aria2_exe, &mut daemon, &shared, &rev) {
+                        match ensure_daemon(&aria2_exe, &mut daemon, &prefs, &shared, &rev) {
                             Ok(d) => {
                                 let params = format!(
                                     r#"["{}"],{{"dir":"{}"}}"#,
                                     rpc::escape_json_str(input),
-                                    rpc::escape_json_str(&last_save_dir)
+                                    rpc::escape_json_str(&prefs.save_dir)
                                 );
                                 match rpc::rpc_call(d.port, &d.secret, "addUri", &params) {
                                     Ok(resp) => {
                                         if let Some(gid) = rpc::parse_aria_result_string(&resp) {
+                                            task_sources.insert(
+                                                gid.clone(),
+                                                RetrySource::Uri {
+                                                    uri: input.to_string(),
+                                                    save_dir: prefs.save_dir.clone(),
+                                                },
+                                            );
                                             selected_gid = gid;
                                         }
                                         set_status(
                                             &shared,
                                             &rev,
-                                            "Started 16x multi-thread download",
+                                            "Đã bắt đầu tải đa luồng 16x",
                                         );
                                     }
                                     Err(e) => {
-                                        set_status(&shared, &rev, &format!("Add URL failed: {}", e))
+                                        set_status(&shared, &rev, &format!("Lỗi thêm URL: {}", e))
                                     }
                                 }
                             }
@@ -988,7 +1154,7 @@ fn run_torrent_worker(
                         set_status(
                             &shared,
                             &rev,
-                            "Drop a .torrent file or copy a magnet:? / http(s):// link",
+                            "Hãy chọn tệp .torrent hoặc dán liên kết magnet:? / https://",
                         );
                     }
                 }
@@ -1009,12 +1175,40 @@ fn run_torrent_worker(
                 TorrentCommand::SetPendingSaveDir(dir) => {
                     let trimmed = dir.trim();
                     if !trimmed.is_empty() {
-                        last_save_dir = trimmed.to_string();
-                        save_last_save_dir(&last_save_dir);
+                        prefs.save_dir = trimmed.to_string();
+                        save_last_save_dir(&prefs.save_dir);
                         if let Some(ref mut p) = pending {
-                            p.save_dir = last_save_dir.clone();
+                            p.save_dir = prefs.save_dir.clone();
+                        }
+                        if let Some(ref d) = daemon {
+                            d.apply_global_limits(&prefs);
                         }
                     }
+                }
+                TorrentCommand::SetDownloadLimitKbps(kbps) => {
+                    prefs.dl_limit_kbps = kbps;
+                    if let Some(ref d) = daemon {
+                        d.apply_global_limits(&prefs);
+                    }
+                }
+                TorrentCommand::SetUploadLimitKbps(kbps) => {
+                    prefs.ul_limit_kbps = kbps;
+                    if let Some(ref d) = daemon {
+                        d.apply_global_limits(&prefs);
+                    }
+                }
+                TorrentCommand::SetDefaultSaveDir(dir) => {
+                    let trimmed = dir.trim();
+                    if !trimmed.is_empty() {
+                        prefs.save_dir = trimmed.to_string();
+                        save_last_save_dir(&prefs.save_dir);
+                        if let Some(ref d) = daemon {
+                            d.apply_global_limits(&prefs);
+                        }
+                    }
+                }
+                TorrentCommand::SetAutoStopSeed(val) => {
+                    prefs.auto_stop_seed = val;
                 }
                 TorrentCommand::QuickStartPending => {
                     if let Some(ref mut p) = pending {
@@ -1032,7 +1226,7 @@ fn run_torrent_worker(
                             } else {
                                 *quick_start = true;
                                 p.tracker_info =
-                                    "Quick Start queued — starting as soon as metadata lands..."
+                                    "Tải ngay — sẽ tự bắt đầu khi metadata hoàn tất..."
                                         .to_string();
                             }
                         }
@@ -1057,7 +1251,7 @@ fn run_torrent_worker(
                                 &shared,
                                 &rev,
                                 &format!(
-                                    "Not enough disk space ({} free, need {})",
+                                    "Không đủ dung lượng (trống {}, cần {})",
                                     format_bytes(free),
                                     format_bytes(selected_bytes)
                                 ),
@@ -1073,7 +1267,7 @@ fn run_torrent_worker(
 
                     match p.source {
                         PendingSource::TorrentBytes { raw_bytes } => {
-                            match ensure_daemon(&aria2_exe, &mut daemon, &shared, &rev) {
+                            match ensure_daemon(&aria2_exe, &mut daemon, &prefs, &shared, &rev) {
                                 Ok(d) => {
                                     let b64 = rpc::base64_encode(&raw_bytes);
                                     let params = format!(
@@ -1086,15 +1280,23 @@ fn run_torrent_worker(
                                         Ok(resp) => {
                                             if let Some(gid) = rpc::parse_aria_result_string(&resp)
                                             {
+                                                task_sources.insert(
+                                                    gid.clone(),
+                                                    RetrySource::TorrentBytes {
+                                                        raw_bytes,
+                                                        save_dir: p.save_dir.clone(),
+                                                        select_spec,
+                                                    },
+                                                );
                                                 selected_gid = gid;
                                             }
-                                            set_status(&shared, &rev, "Torrent started!");
+                                            set_status(&shared, &rev, "Đã bắt đầu tải Torrent!");
                                         }
                                         Err(e) => {
                                             set_status(
                                                 &shared,
                                                 &rev,
-                                                &format!("Add failed: {}", e),
+                                                &format!("Thêm Torrent thất bại: {}", e),
                                             );
                                         }
                                     }
@@ -1124,9 +1326,8 @@ fn run_torrent_worker(
                                 let gid_param = format!(r#""{}""#, rpc::escape_json_str(&pg));
                                 let _ = rpc::rpc_call(d.port, &d.secret, "unpause", &gid_param);
                                 selected_gid = pg;
-                                set_status(&shared, &rev, "Torrent started!");
+                                set_status(&shared, &rev, "Đã bắt đầu tải Torrent!");
                             } else {
-                                // Still loading metadata -> treat Confirm as Quick Start
                                 pending = Some(PendingAddState {
                                     source: PendingSource::Magnet {
                                         meta_gid,
@@ -1172,12 +1373,112 @@ fn run_torrent_worker(
                     toggle_pause_gid(&daemon, &tasks, &selected_gid);
                 }
                 TorrentCommand::TogglePauseByGid(gid) => {
+                    stopped_seed_gids.remove(&gid);
                     toggle_pause_gid(&daemon, &tasks, &gid);
                 }
+                TorrentCommand::StopSeedingByGid(gid) => {
+                    if let Some(ref d) = daemon {
+                        let param = format!(r#""{}""#, rpc::escape_json_str(&gid));
+                        let _ = rpc::rpc_call(d.port, &d.secret, "forcePause", &param);
+                        stopped_seed_gids.insert(gid);
+                        set_status(&shared, &rev, "Đã dừng Seed (giữ nguyên tệp đã tải)");
+                    }
+                }
+                TorrentCommand::RetryTaskByGid(gid) => {
+                    let old_task = tasks.iter().find(|t| t.gid == gid).cloned();
+                    let src = task_sources.get(&gid).cloned().or_else(|| {
+                        old_task.as_ref().and_then(|t| {
+                            if !t.first_uri.is_empty() {
+                                Some(RetrySource::Uri {
+                                    uri: t.first_uri.clone(),
+                                    save_dir: if t.save_dir.is_empty() {
+                                        prefs.save_dir.clone()
+                                    } else {
+                                        t.save_dir.clone()
+                                    },
+                                })
+                            } else if !t.info_hash.is_empty() {
+                                Some(RetrySource::Uri {
+                                    uri: format!("magnet:?xt=urn:btih:{}", t.info_hash),
+                                    save_dir: if t.save_dir.is_empty() {
+                                        prefs.save_dir.clone()
+                                    } else {
+                                        t.save_dir.clone()
+                                    },
+                                })
+                            } else {
+                                None
+                            }
+                        })
+                    });
+                    if let Some(retry_src) = src {
+                        remove_gid(&daemon, &tasks, &gid);
+                        if let Ok(d) = ensure_daemon(&aria2_exe, &mut daemon, &prefs, &shared, &rev)
+                        {
+                            match retry_src {
+                                RetrySource::Uri { uri, save_dir } => {
+                                    let params = format!(
+                                        r#"["{}"],{{"dir":"{}"}}"#,
+                                        rpc::escape_json_str(&uri),
+                                        rpc::escape_json_str(&save_dir)
+                                    );
+                                    if let Ok(resp) = rpc::rpc_call(d.port, &d.secret, "addUri", &params) {
+                                        if let Some(new_gid) = rpc::parse_aria_result_string(&resp) {
+                                            task_sources.insert(
+                                                new_gid.clone(),
+                                                RetrySource::Uri { uri, save_dir },
+                                            );
+                                            selected_gid = new_gid;
+                                            set_status(&shared, &rev, "Đang thử tải lại...");
+                                        }
+                                    }
+                                }
+                                RetrySource::TorrentBytes {
+                                    raw_bytes,
+                                    save_dir,
+                                    select_spec,
+                                } => {
+                                    let b64 = rpc::base64_encode(&raw_bytes);
+                                    let params = format!(
+                                        r#""{}",[],{{"dir":"{}","select-file":"{}"}}"#,
+                                        b64,
+                                        rpc::escape_json_str(&save_dir),
+                                        select_spec
+                                    );
+                                    if let Ok(resp) = rpc::rpc_call(d.port, &d.secret, "addTorrent", &params) {
+                                        if let Some(new_gid) = rpc::parse_aria_result_string(&resp) {
+                                            task_sources.insert(
+                                                new_gid.clone(),
+                                                RetrySource::TorrentBytes {
+                                                    raw_bytes,
+                                                    save_dir,
+                                                    select_spec,
+                                                },
+                                            );
+                                            selected_gid = new_gid;
+                                            set_status(&shared, &rev, "Đang thử tải lại...");
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        set_status(&shared, &rev, "Không tìm thấy nguồn gốc để thử lại");
+                    }
+                }
+                TorrentCommand::TogglePauseAll => {
+                    if let Some(ref d) = daemon {
+                        let any_active = tasks.iter().any(|t| t.is_downloading());
+                        let method = if any_active { "pauseAll" } else { "unpauseAll" };
+                        let _ = rpc::rpc_call(d.port, &d.secret, method, "");
+                    }
+                }
                 TorrentCommand::RemoveSelected => {
+                    stopped_seed_gids.remove(&selected_gid);
                     remove_gid(&daemon, &tasks, &selected_gid);
                 }
                 TorrentCommand::RemoveByGid(gid) => {
+                    stopped_seed_gids.remove(&gid);
                     remove_gid(&daemon, &tasks, &gid);
                 }
                 TorrentCommand::ToggleActiveFile(file_index) => {
@@ -1213,7 +1514,7 @@ fn run_torrent_worker(
                         match assoc::unregister_browser_association() {
                             Ok(()) => {
                                 browser_linked = false;
-                                set_status(&shared, &rev, "Browser magnet: & .torrent link disabled");
+                                set_status(&shared, &rev, "Đã tắt liên kết magnet: & .torrent");
                             }
                             Err(e) => set_status(&shared, &rev, &e),
                         }
@@ -1224,7 +1525,7 @@ fn run_torrent_worker(
                                 set_status(
                                     &shared,
                                     &rev,
-                                    "Linked! Browser magnet: & .torrent now open in DYI",
+                                    "Đã gắn liên kết! magnet: & .torrent sẽ mở trong GlassIsland",
                                 );
                             }
                             Err(e) => set_status(&shared, &rev, &e),
@@ -1302,6 +1603,13 @@ fn bump_open_manager(shared: &Arc<Mutex<TorrentSnapshot>>, rev: &Arc<AtomicU64>)
     rev.fetch_add(1, Ordering::Release);
 }
 
+fn bump_open_add_subview(shared: &Arc<Mutex<TorrentSnapshot>>, rev: &Arc<AtomicU64>) {
+    if let Ok(mut g) = shared.lock() {
+        g.open_add_subview_seq = g.open_add_subview_seq.wrapping_add(1);
+    }
+    rev.fetch_add(1, Ordering::Release);
+}
+
 fn set_status(shared: &Arc<Mutex<TorrentSnapshot>>, rev: &Arc<AtomicU64>, msg: &str) {
     if let Ok(mut g) = shared.lock() {
         g.status_text = msg.to_string();
@@ -1313,8 +1621,100 @@ fn task_matches_filter(t: &rpc::AriaTask, filter_mode: i32) -> bool {
     match filter_mode {
         1 => t.is_active(),
         2 => t.is_paused(),
-        3 => t.status == "complete",
+        3 => t.status == "complete" || t.is_seeding,
         _ => true,
+    }
+}
+
+fn build_task_snapshot(
+    t: &rpc::AriaTask,
+    stopped_seed_gids: &HashSet<String>,
+) -> TorrentTaskSnapshot {
+    let user_stopped_seed = stopped_seed_gids.contains(&t.gid) && t.progress_ratio() >= 0.999;
+    let is_seeding = t.is_seeding && t.status == "active" && !user_stopped_seed;
+    let effective_status = if user_stopped_seed {
+        "complete".to_string()
+    } else if is_seeding {
+        "seeding".to_string()
+    } else {
+        t.status.clone()
+    };
+    let prog = t.progress_ratio();
+    let rem = t.total_bytes.saturating_sub(t.completed_bytes);
+    let total_size_only = if t.total_bytes > 0 {
+        format_bytes(t.total_bytes)
+    } else {
+        format_bytes(t.completed_bytes)
+    };
+    let size_text = if t.total_bytes > 0 {
+        format!("{} / {}", format_bytes(t.completed_bytes), format_bytes(t.total_bytes))
+    } else if t.completed_bytes > 0 {
+        format_bytes(t.completed_bytes)
+    } else {
+        "Metadata...".to_string()
+    };
+    let peers_text = if t.peers > 0 {
+        format!("{} peers", t.peers)
+    } else if t.seeders > 0 {
+        format!("{} peers", t.seeders)
+    } else {
+        String::new()
+    };
+    let eta_text = if effective_status == "complete" || effective_status == "seeding" {
+        "Đã xong".to_string()
+    } else {
+        format_eta(rem, t.download_speed)
+    };
+
+    let (error_title, error_detail, error_badge) = if effective_status == "error" {
+        let lower = t.error_message.to_ascii_lowercase();
+        let is_disk = lower.contains("space") || lower.contains("disk") || lower.contains("enospc");
+        if is_disk || t.peers == 0 {
+            let need_str = if t.total_bytes > 0 {
+                format_bytes(t.total_bytes)
+            } else {
+                "dung lượng trống".to_string()
+            };
+            (
+                "Không đủ dung lượng ổ đĩa hoặc 0 peers".to_string(),
+                format!("Cần trống {} tại {} · Kiểm tra Tracker", need_str, t.save_dir),
+                if is_disk { "Thiếu ổ đĩa".to_string() } else { "0 peers".to_string() },
+            )
+        } else {
+            (
+                format!("Lỗi tải {}", t.name),
+                if t.error_message.is_empty() {
+                    "Kiểm tra Tracker hoặc kết nối mạng".to_string()
+                } else {
+                    t.error_message.chars().take(90).collect()
+                },
+                "0 peers".to_string(),
+            )
+        }
+    } else {
+        (String::new(), String::new(), String::new())
+    };
+
+    TorrentTaskSnapshot {
+        gid: t.gid.clone(),
+        name: t.name.clone(),
+        status: effective_status,
+        is_seeding,
+        share_ratio: t.share_ratio(),
+        progress: prog,
+        pct_text: format!("{:.0}%", prog * 100.0),
+        speed_text: format_speed(t.download_speed),
+        up_speed_text: format_speed(t.upload_speed),
+        size_text,
+        total_size_only,
+        peers_text,
+        eta_text,
+        info_hash: t.info_hash.clone(),
+        save_dir: t.save_dir.clone(),
+        file_path: t.file_path.clone(),
+        error_title,
+        error_detail,
+        error_badge,
     }
 }
 
@@ -1323,22 +1723,41 @@ fn publish_snapshot(
     shared: &Arc<Mutex<TorrentSnapshot>>,
     rev: &Arc<AtomicU64>,
     tasks: &[rpc::AriaTask],
+    stopped_seed_gids: &HashSet<String>,
     selected_gid: &mut String,
     filter_mode: i32,
     engine_running: bool,
     browser_linked: bool,
+    prefs: &DaemonPrefs,
     pending: Option<&PendingAddState>,
 ) {
-    let active_count = tasks.iter().filter(|t| t.is_active()).count();
+    let active_count = tasks.iter().filter(|t| t.is_downloading()).count();
+    let seed_count = tasks
+        .iter()
+        .filter(|t| t.is_seeding && t.status == "active" && !stopped_seed_gids.contains(&t.gid))
+        .count();
     let total_dl: u64 = tasks.iter().map(|t| t.download_speed).sum();
     let total_ul: u64 = tasks.iter().map(|t| t.upload_speed).sum();
+
+    let (dl_done_sum, dl_total_sum): (u64, u64) = tasks
+        .iter()
+        .filter(|t| t.is_downloading())
+        .fold((0, 0), |(d, tot), t| {
+            (d.saturating_add(t.completed_bytes), tot.saturating_add(t.total_bytes))
+        });
+    let aggregate_active_pct = if dl_total_sum > 0 {
+        ((dl_done_sum as f64 / dl_total_sum as f64) * 100.0)
+            .round()
+            .clamp(0.0, 100.0) as u32
+    } else {
+        0
+    };
 
     let filtered: Vec<&rpc::AriaTask> = tasks
         .iter()
         .filter(|t| task_matches_filter(t, filter_mode))
         .collect();
 
-    // Ensure selected_gid points to a valid task (prefer filtered list, fallback to all tasks)
     if !tasks.iter().any(|t| t.gid == *selected_gid) {
         *selected_gid = filtered
             .first()
@@ -1354,46 +1773,15 @@ fn publish_snapshot(
 
     let task_snaps: Vec<TorrentTaskSnapshot> = filtered
         .iter()
-        .map(|t| {
-            let prog = t.progress_ratio();
-            let rem = t.total_bytes.saturating_sub(t.completed_bytes);
-            TorrentTaskSnapshot {
-                gid: t.gid.clone(),
-                name: t.name.clone(),
-                status: t.status.clone(),
-                progress: prog,
-                pct_text: format!("{:.0}%", prog * 100.0),
-                speed_text: format_speed(t.download_speed),
-                up_speed_text: format_speed(t.upload_speed),
-                size_text: if t.total_bytes > 0 {
-                    format!(
-                        "{} / {}",
-                        format_bytes(t.completed_bytes),
-                        format_bytes(t.total_bytes)
-                    )
-                } else {
-                    "Metadata...".to_string()
-                },
-                peers_text: if t.seeders > 0 {
-                    format!("{}p · {}s", t.peers, t.seeders)
-                } else if t.peers > 0 {
-                    format!("{} peers", t.peers)
-                } else {
-                    String::new()
-                },
-                eta_text: if t.status == "complete" {
-                    "Done".to_string()
-                } else {
-                    format_eta(rem, t.download_speed)
-                },
-                info_hash: t.info_hash.clone(),
-                save_dir: t.save_dir.clone(),
-                file_path: t.file_path.clone(),
-            }
-        })
+        .map(|t| build_task_snapshot(t, stopped_seed_gids))
+        .collect();
+    let island_snaps: Vec<TorrentTaskSnapshot> = tasks
+        .iter()
+        .map(|t| build_task_snapshot(t, stopped_seed_gids))
         .collect();
 
     let selected_task = tasks.iter().find(|t| t.gid == *selected_gid);
+    let selected_snap = selected_task.map(|t| build_task_snapshot(t, stopped_seed_gids));
     let selected_files: Vec<TorrentFileSnapshot> = selected_task
         .map(|t| {
             t.files
@@ -1420,62 +1808,61 @@ fn publish_snapshot(
         g.browser_linked = browser_linked;
         g.filter_mode = filter_mode;
         g.active_count = active_count;
+        g.seed_count = seed_count;
+        g.aggregate_active_pct = aggregate_active_pct;
         g.total_count = tasks.len();
         g.selected_index = selected_index;
         g.selected_gid = selected_gid.clone();
         g.total_dl_speed_text = format_speed(total_dl);
         g.total_ul_speed_text = format_speed(total_ul);
+        g.dl_limit_kbps = prefs.dl_limit_kbps;
+        g.ul_limit_kbps = prefs.ul_limit_kbps;
+        g.auto_stop_seed = prefs.auto_stop_seed;
+        g.default_save_dir = prefs.save_dir.clone();
+        g.bt_port = prefs.bt_port;
         g.tasks = task_snaps;
+        g.island_tasks = island_snaps;
         g.selected_files = selected_files;
         g.pending_add = pending_snap;
 
-        if let Some(t) = selected_task {
-            let rem = t.total_bytes.saturating_sub(t.completed_bytes);
+        if let Some(s) = selected_snap {
             g.has_task = true;
-            g.task_name = t.name.clone();
-            g.task_status = t.status.clone();
-            g.task_progress = t.progress_ratio();
-            g.task_speed_text = format_speed(t.download_speed);
-            g.task_up_speed_text = format_speed(t.upload_speed);
-            g.task_size_text = if t.total_bytes > 0 {
-                format!(
-                    "{} / {}",
-                    format_bytes(t.completed_bytes),
-                    format_bytes(t.total_bytes)
-                )
-            } else if t.completed_bytes > 0 {
-                format_bytes(t.completed_bytes)
-            } else {
-                "Metadata...".to_string()
-            };
-            g.task_peers_text = if t.seeders > 0 {
-                format!("{}p · {}s", t.peers, t.seeders)
-            } else if t.peers > 0 {
-                format!("{} peers", t.peers)
-            } else {
-                String::new()
-            };
-            g.task_eta_text = if t.status == "complete" {
-                "Done".to_string()
-            } else {
-                format_eta(rem, t.download_speed)
-            };
-            g.task_path = t.file_path.clone();
-            g.task_save_dir = t.save_dir.clone();
-            g.task_info_hash = t.info_hash.clone();
+            g.task_name = s.name;
+            g.task_status = s.status;
+            g.task_is_seeding = s.is_seeding;
+            g.task_share_ratio = s.share_ratio;
+            g.task_progress = s.progress;
+            g.task_speed_text = s.speed_text;
+            g.task_up_speed_text = s.up_speed_text;
+            g.task_size_text = s.size_text;
+            g.task_total_size_only = s.total_size_only;
+            g.task_peers_text = s.peers_text;
+            g.task_eta_text = s.eta_text;
+            g.task_path = s.file_path;
+            g.task_save_dir = s.save_dir;
+            g.task_info_hash = s.info_hash;
+            g.task_error_title = s.error_title;
+            g.task_error_detail = s.error_detail;
+            g.task_error_badge = s.error_badge;
         } else {
             g.has_task = false;
             g.task_name.clear();
             g.task_status.clear();
+            g.task_is_seeding = false;
+            g.task_share_ratio = 0.0;
             g.task_progress = 0.0;
             g.task_speed_text = "0 B/s".to_string();
             g.task_up_speed_text = "0 B/s".to_string();
             g.task_size_text = "0 B".to_string();
+            g.task_total_size_only = "0 B".to_string();
             g.task_peers_text.clear();
             g.task_eta_text = "--".to_string();
             g.task_path.clear();
             g.task_save_dir.clear();
             g.task_info_hash.clear();
+            g.task_error_title.clear();
+            g.task_error_detail.clear();
+            g.task_error_badge.clear();
         }
     }
     rev.fetch_add(1, Ordering::Release);
@@ -1492,8 +1879,10 @@ mod tests {
         assert_eq!(format_bytes(15 * 1024 * 1024), "15.0 MB");
         assert_eq!(format_bytes(2 * 1024 * 1024 * 1024), "2.00 GB");
         assert_eq!(format_speed(5 * 1024 * 1024), "5.0 MB/s");
-        assert_eq!(format_eta(125 * 1024 * 1024, 1024 * 1024), "02:05");
+        assert_eq!(format_eta(125 * 1024 * 1024, 1024 * 1024), "2m 05s");
         assert_eq!(format_eta(1000, 0), "--");
+        assert_eq!(format_limit_kbps(0), "Không giới hạn");
+        assert_eq!(format_limit_kbps(5120), "5.0 MB/s");
         assert_eq!(
             build_select_file_spec(&[(1, true), (2, false), (3, true)]),
             "1,3"

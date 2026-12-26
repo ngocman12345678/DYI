@@ -20,49 +20,62 @@ export struct SettingsRuleRow {
     action-label: string,
 }
 
-component SettingPillButton inherits Rectangle {
+// ─── MONOCHROME PILL BUTTON (Active = #FFFFFF / #040405) ───
+component MonoPillButton inherits Rectangle {
     in property <string> label;
     in property <image> icon;
     in property <bool> active: false;
-    in property <color> active-color: #3b82f6;
-    callback clicked;
     in property <int> shape-index: -1;
-    height: root.shape-index >= 0 ? 40px : 30px;
-    border-radius: 9px;
-    background: root.active ? root.active-color : (ta.has-hover ? Theme.btn-hover : Theme.btn-bg);
+    callback clicked;
+
+    height: root.shape-index >= 0 ? 44px : 30px;
+    border-radius: 10px;
+    background: root.active
+        ? #ffffff
+        : (ta.has-hover ? #ffffff18 : #ffffff0d);
     border-width: 1px;
-    border-color: ta.has-focus ? Theme.focus-ring : (root.active ? Theme.btn-active-border : Theme.btn-border);
+    border-color: ta.has-focus
+        ? #ffffff
+        : (root.active ? #ffffff : #ffffff14);
     animate background { duration: 100ms; }
+
     ta := ActionArea {
         label: root.label;
         clicked => { root.clicked(); }
     }
+
     if root.shape-index >= 0: Image {
-        x: (parent.width - self.width) / 2; y: 5px;
-        width: 30px; height: 12px;
-        colorize: root.active ? #ffffff : Theme.text-muted;
+        x: (parent.width - self.width) / 2;
+        y: 6px;
+        width: 30px;
+        height: 12px;
+        colorize: root.active ? #040405 : Theme.text-secondary;
         source: [Icons.shape-0, Icons.shape-1, Icons.shape-2, Icons.shape-3,
                  Icons.shape-4, Icons.shape-5, Icons.shape-6, Icons.shape-7][root.shape-index];
     }
+
     IconLabel {
         icon: root.icon;
-        y: root.shape-index >= 0 ? 16px : 0px;
+        y: root.shape-index >= 0 ? 19px : 0px;
         height: parent.height - self.y;
         text: root.label;
-        tint: root.active ? #ffffff : Theme.text-secondary;
-        font-size: 11.5px;
-        font-weight: root.active ? 650 : 500;
+        tint: root.active ? #040405 : Theme.text-secondary;
+        font-size: 11px;
+        font-weight: root.active ? 700 : 500;
     }
 }
 
-component SettingSlider inherits Rectangle {
+// ─── MONOCHROME SLIDER ───
+component MonoSlider inherits Rectangle {
     in property <string> title;
     in property <string> value-text;
     in property <float> min-val: 0.0;
     in property <float> max-val: 100.0;
     in-out property <float> value: 50.0;
     in property <float> step-size: 0.01;
+    in property <bool> enabled: true;
     callback changed(float);
+
     forward-focus: keys;
     accessible-role: slider;
     accessible-label: root.title;
@@ -70,10 +83,12 @@ component SettingSlider inherits Rectangle {
     accessible-value-minimum: root.min-val;
     accessible-value-maximum: root.max-val;
     accessible-value-step: root.step-size;
-    accessible-action-increment => { root.set-value(root.value + root.step-size); }
-    accessible-action-decrement => { root.set-value(root.value - root.step-size); }
+    accessible-enabled: root.enabled;
+    accessible-action-increment => { if (root.enabled) { root.set-value(root.value + root.step-size); } }
+    accessible-action-decrement => { if (root.enabled) { root.set-value(root.value - root.step-size); } }
 
     function set-value(next: float) {
+        if (!root.enabled) { return; }
         let bounded = clamp(next, root.min-val, root.max-val);
         if (bounded != root.value) {
             root.value = bounded;
@@ -82,6 +97,7 @@ component SettingSlider inherits Rectangle {
     }
 
     keys := FocusScope {
+        enabled: root.enabled;
         width: 0px;
         key-pressed(ev) => {
             if (ev.text == Key.LeftArrow || ev.text == Key.DownArrow) { root.set-value(root.value - root.step-size); return accept; }
@@ -89,15 +105,18 @@ component SettingSlider inherits Rectangle {
             reject
         }
     }
-    height: 38px;
+
+    height: 36px;
     background: transparent;
     property <float> ratio: clamp((root.value - root.min-val) / max(0.001, root.max-val - root.min-val), 0.0, 1.0);
+
     HorizontalLayout {
         y: 0px;
-        height: 16px;
+        height: 15px;
+
         Text {
             text: root.title;
-            color: Theme.text-muted;
+            color: Theme.text-secondary;
             font-size: 11px;
             font-weight: 500;
             vertical-alignment: center;
@@ -107,41 +126,47 @@ component SettingSlider inherits Rectangle {
             text: root.value-text;
             color: Theme.text-primary;
             font-size: 11px;
-            font-weight: 600;
+            font-weight: 700;
             vertical-alignment: center;
         }
     }
+
     track := Rectangle {
-        y: 22px;
+        y: 21px;
         width: parent.width;
-        height: 8px;
-        border-radius: 4px;
-        background: Theme.slider-track;
-        border-width: 1px;
-        border-color: keys.has-focus ? Theme.focus-ring : Theme.card-border;
-        fill-bar := Rectangle {
+        height: 6px;
+        border-radius: 3px;
+        background: #ffffff1a;
+        border-width: keys.has-focus ? 1px : 0px;
+        border-color: #ffffff;
+
+        Rectangle {
             x: 0px;
             y: 0px;
             width: parent.width * root.ratio;
             height: parent.height;
-            border-radius: 4px;
-            background: #3b82f6;
+            border-radius: 3px;
+            background: #ffffff;
         }
-        thumb := Rectangle {
+
+        Rectangle {
             x: clamp(parent.width * root.ratio - 6px, 0px, parent.width - 12px);
-            y: -2px;
+            y: -3px;
             width: 12px;
             height: 12px;
             border-radius: 6px;
-            background: #f8fafc;
+            background: #ffffff;
             border-width: 1.5px;
-            border-color: #3b82f6;
+            border-color: #09090b;
         }
     }
+
     slider-ta := TouchArea {
-        y: 14px;
+        y: 12px;
         height: 24px;
-        mouse-cursor: pointer;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+
         function update-at-pointer() {
             let fraction = clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0);
             root.set-value(root.min-val + fraction * (root.max-val - root.min-val));
@@ -156,50 +181,374 @@ component SettingSlider inherits Rectangle {
     }
 }
 
-component SidebarTab inherits Rectangle {
+// ─── SIDEBAR NAV ITEM (matches sb_2 nav_1n .. nav_3d) ───
+component SidebarNavItem inherits Rectangle {
+    in property <image> icon;
     in property <string> label;
     in property <bool> active: false;
     callback clicked;
-    height: 38px;
+
+    height: 36px;
     border-radius: 10px;
     background: root.active
-        ? Theme.selection-bg
-        : (tab-ta.has-hover ? Theme.tab-chip-hover : transparent);
-    border-width: 1px;
-    border-color: tab-ta.has-focus ? Theme.focus-ring : (root.active ? Theme.selection-border : transparent);
-    if root.active: Rectangle {
-        x: 3px;
-        width: 2px;
-        height: 16px;
-        border-radius: 1px;
-        background: Theme.focus-ring;
+        ? #ffffff
+        : (nav-ta.has-hover ? #ffffff0d : transparent);
+    border-width: nav-ta.has-focus ? 1px : 0px;
+    border-color: #ffffff;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+
+        Image {
+            width: 17.5px;
+            height: 17.5px;
+            y: (parent.height - self.height) * 0.5;
+            source: root.icon;
+            colorize: root.active ? #040405 : Theme.text-secondary;
+            image-fit: contain;
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            color: root.active ? #040405 : Theme.text-secondary;
+            font-size: 12px;
+            font-weight: root.active ? 700 : 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
     }
-    Text {
-        x: 12px;
-        width: parent.width - 24px;
-        height: parent.height;
-        text: root.label;
-        color: root.active ? Theme.text-primary : Theme.text-muted;
-        font-size: 12.5px;
-        font-weight: root.active ? 650 : 500;
-        vertical-alignment: center;
-    }
-    tab-ta := ActionArea {
+
+    nav-ta := ActionArea {
         label: root.label;
         clicked => { root.clicked(); }
     }
 }
 
+// ─── SETTING ROW CARD (matches tr_41 .. tr_j4: #FFFFFF08, #FFFFFF12 border, r=12, pill right) ───
+component SettingRowCard inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> pill-text;
+    in property <bool> pill-active: false;
+    in property <bool> interactive: true;
+    callback clicked;
+
+    height: 52px;
+    border-radius: 12px;
+    background: (root.interactive && row-ta.has-hover) ? #ffffff0f : #ffffff08;
+    border-width: 1px;
+    border-color: #ffffff12;
+
+    row-ta := TouchArea {
+        enabled: root.interactive;
+        mouse-cursor: root.interactive ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 12px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.title;
+                color: Theme.text-primary;
+                font-size: 12px;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.subtitle;
+                color: Theme.text-muted;
+                font-size: 10px;
+                font-weight: 400;
+                overflow: elide;
+            }
+        }
+
+        Rectangle {
+            height: 24px;
+            width: min(210px, max(52px, pill-txt.preferred-width + 24px));
+            y: (parent.height - self.height) * 0.5;
+            border-radius: 12px;
+            background: root.pill-active
+                ? #ffffff
+                : (row-ta.has-hover && root.interactive ? #ffffff22 : #ffffff14);
+
+            pill-txt := Text {
+                x: 10px;
+                width: parent.width - 20px;
+                height: 100%;
+                text: root.pill-text;
+                color: root.pill-active ? #040405 : Theme.text-primary;
+                font-size: 10px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// ─── COMPACT MODULE GRID CARD (matches grp2_4m mc_4q .. mc_8j) ───
+component ModuleGridCard inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked;
+
+    height: 36px;
+    border-radius: 12px;
+    background: root.enabled
+        ? (ta.has-hover ? #ffffff18 : #ffffff0d)
+        : (ta.has-hover ? #ffffff0d : #ffffff05);
+    border-width: 1px;
+    border-color: root.enabled ? #ffffff1f : #ffffff0f;
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+
+        Image {
+            width: 16.5px;
+            height: 16.5px;
+            y: (parent.height - self.height) * 0.5;
+            source: root.icon;
+            colorize: root.enabled ? #ffffff : Theme.text-muted;
+            image-fit: contain;
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            color: root.enabled ? Theme.text-primary : Theme.text-muted;
+            font-size: 11px;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Rectangle {
+            width: 7px;
+            height: 7px;
+            y: (parent.height - self.height) * 0.5;
+            border-radius: 3.5px;
+            background: root.enabled ? #ffffff : #ffffff24;
+        }
+    }
+}
+
+// ─── DETAILED MODULE ROW (matches win_f8 mdr_bp .. mdr_ev) ───
+component ModuleListRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> slot-label;
+    in property <bool> enabled: true;
+    callback toggle-enabled;
+    callback open-module;
+
+    height: 48px;
+    border-radius: 12px;
+    background: #ffffff08;
+    border-width: 1px;
+    border-color: #ffffff12;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+
+        Image {
+            width: 17.5px;
+            height: 17.5px;
+            y: (parent.height - self.height) * 0.5;
+            source: root.icon;
+            colorize: root.enabled ? #ffffff : Theme.text-muted;
+            image-fit: contain;
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            background: transparent;
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 1px;
+
+                Text {
+                    text: root.title;
+                    color: root.enabled ? Theme.text-primary : Theme.text-muted;
+                    font-size: 12px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+
+                Text {
+                    text: root.subtitle;
+                    color: Theme.text-muted;
+                    font-size: 10px;
+                    font-weight: 400;
+                    overflow: elide;
+                }
+            }
+
+            open-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open-module(); }
+            }
+        }
+
+        // Slot pill (Tab #1..#5 / Menu +4)
+        Rectangle {
+            height: 22px;
+            width: slot-txt.preferred-width + 18px;
+            y: (parent.height - self.height) * 0.5;
+            border-radius: 11px;
+            background: slot-ta.has-hover ? #ffffff22 : #ffffff14;
+
+            slot-txt := Text {
+                text: root.slot-label;
+                color: Theme.text-secondary;
+                font-size: 10px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            slot-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open-module(); }
+            }
+        }
+
+        // On/Off toggle pill
+        Rectangle {
+            height: 22px;
+            width: 44px;
+            y: (parent.height - self.height) * 0.5;
+            border-radius: 11px;
+            background: root.enabled ? #ffffff : (on-ta.has-hover ? #ffffff20 : #ffffff12);
+
+            Text {
+                text: root.enabled ? "Bật" : "Tắt";
+                color: root.enabled ? #040405 : Theme.text-muted;
+                font-size: 10px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            on-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.toggle-enabled(); }
+            }
+        }
+    }
+}
+
+// ─── HOTKEY ROW CARD (matches win_hc hk_ga .. hk_h4) ───
+component HotkeyRowCard inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> key-label;
+    in property <bool> interactive: false;
+    callback clicked;
+
+    height: 50px;
+    border-radius: 12px;
+    background: (root.interactive && hk-ta.has-hover) ? #ffffff10 : #ffffff08;
+    border-width: 1px;
+    border-color: #ffffff12;
+
+    hk-ta := TouchArea {
+        enabled: root.interactive;
+        mouse-cursor: root.interactive ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 12px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.title;
+                color: Theme.text-primary;
+                font-size: 12px;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.subtitle;
+                color: Theme.text-muted;
+                font-size: 10px;
+                font-weight: 400;
+                overflow: elide;
+            }
+        }
+
+        Rectangle {
+            height: 26px;
+            width: max(46px, k-txt.preferred-width + 22px);
+            y: (parent.height - self.height) * 0.5;
+            border-radius: 8px;
+            background: (root.interactive && hk-ta.has-hover) ? #ffffff24 : #ffffff14;
+            border-width: 1px;
+            border-color: #ffffff24;
+
+            k-txt := Text {
+                text: root.key-label;
+                color: Theme.text-primary;
+                font-size: 11px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+// ─── MAIN SETTINGS WINDOW (matches Node ID: frm_ds — 11 · Cài đặt chung) ───
 export component SettingsWindow inherits Window {
-    title: "GlassIsland Settings";
-    width: 640px;
-    height: 460px;
+    title: "Cài đặt chung — GlassIsland";
+    width: 920px;
+    height: 600px;
     no-frame: true;
     always-on-top: true;
     background: transparent;
 
-    // Active sidebar tab: 0 = Dynamic Island, 1 = Dock, 2 = Icons, 3 = App Rules, 4 = Appearance
+    // 6 Sidebar Tabs:
+    // 0 = Chung & Giao diện, 1 = Dynamic Island, 2 = Thanh Dock,
+    // 3 = Module (01–09), 4 = Phím tắt toàn cục, 5 = Lưu trữ & Cập nhật
     in-out property <int> active-tab: 0;
+    in-out property <string> search-query: "";
+    in-out property <bool> dock-icons-view: false;
+
+    // General / Startup
+    in-out property <bool> startup-enabled: false;
 
     // Appearance / Liquid Glass theme state
     in-out property <int> active-theme: 0;      // 0 = Obsidian Dark, 1 = Liquid Glass
@@ -219,6 +568,7 @@ export component SettingsWindow inherits Window {
     in-out property <float> damping: 27.0;
     in-out property <float> mass: 0.85;
     in-out property <float> time-scale: 1.0;
+    in property <float> preview-width: 92.0;
     in property <string> fps-text: "120 FPS";
     in property <string> ram-text: "8.0 MB";
 
@@ -226,10 +576,11 @@ export component SettingsWindow inherits Window {
     in-out property <bool> dock-visible: true;
     in-out property <bool> taskbar-hidden: false;
     in-out property <int> dock-auto-hide: 1;
-    callback select-dock-auto-hide(int);
     in-out property <int> dock-style: 0;
-
-    // Dock Icons state
+    in-out property <bool> dock-magnify: true;
+    in-out property <bool> dock-show-tray: true;
+    in-out property <bool> dock-show-clock: true;
+    in-out property <bool> dock-show-power: true;
     in property <[SettingsAppRow]> apps: [];
 
     // App Rules state
@@ -238,11 +589,34 @@ export component SettingsWindow inherits Window {
     in property <[SettingsRuleRow]> app-rules: [];
     in property <string> active-fg-text: "";
 
+    // Modules 01–09 enabled toggles
+    in-out property <bool> mod-0-on: true; // 01 · Media
+    in-out property <bool> mod-1-on: true; // 02 · Hệ thống
+    in-out property <bool> mod-2-on: true; // 03 · Gửi File QR
+    in-out property <bool> mod-3-on: true; // 04 · Auto Click
+    in-out property <bool> mod-4-on: true; // 05 · Scan & Dịch
+    in-out property <bool> mod-5-on: true; // 06 · FFmpeg
+    in-out property <bool> mod-6-on: true; // 07 · Nhận diện nhạc
+    in-out property <bool> mod-7-on: true; // 08 · Torrent
+    in-out property <bool> mod-8-on: true; // 09 · TG Cloud
+
+    // Hotkeys / Storage & Updates
+    in property <string> autoclick-hotkey-label: "F6";
+    in property <string> downloads-dir-text: "";
+    in property <string> data-dir-text: "";
+    in property <bool> tg-connected: false;
+    in property <string> tg-account-text: "Chưa cấu hình Telegram Cloud";
+    in property <string> backup-status-text: "Xuất .json";
+    in property <string> update-status-text: "v1.1.0 (Mới nhất)";
+
+    // General callbacks
+    callback toggle-startup();
+    callback reset-all-defaults();
+
     // Dynamic Island callbacks
     callback select-shape(int);
     callback select-preset(int);
     callback preview-motion();
-    in property <float> preview-width: 92.0;
     callback update-stiffness(float);
     callback update-damping(float);
     callback update-mass(float);
@@ -253,12 +627,31 @@ export component SettingsWindow inherits Window {
     // Dock callbacks
     callback toggle-dock();
     callback toggle-taskbar();
+    callback select-dock-auto-hide(int);
     callback select-dock-style(int);
-
-    // Icons callbacks
+    callback toggle-dock-magnify();
+    callback toggle-dock-tray();
+    callback toggle-dock-clock();
+    callback toggle-dock-power();
     callback change-icon(int);
     callback reset-icon(int);
     callback add-app-to-dock();
+
+    // Modules callbacks
+    callback toggle-module(int);
+    callback open-module-tab(int);
+    callback enable-all-modules();
+
+    // Hotkeys callbacks
+    callback cycle-autoclick-hotkey();
+    callback reset-hotkeys();
+
+    // Storage & Backup callbacks
+    callback open-downloads-dir();
+    callback open-data-dir();
+    callback open-telegram-cloud();
+    callback export-backup-json();
+    callback check-updates();
 
     // App Rules callbacks
     callback select-fullscreen-mode(int);
@@ -282,6 +675,12 @@ export component SettingsWindow inherits Window {
 
     forward-focus: settings-keys;
 
+    function switch-tab(t: int) {
+        root.active-tab = t;
+        root.dock-icons-view = false;
+        root.search-query = "";
+    }
+
     settings-keys := FocusScope {
         width: 100%;
         height: 100%;
@@ -293,909 +692,1272 @@ export component SettingsWindow inherits Window {
             reject
         }
 
+        // ─── MAIN WINDOW FRAME (win_1: r=22, #FFFFFF1F stroke, $island-bg) ───
         Rectangle {
             x: 6px;
             y: 6px;
             width: parent.width - 12px;
             height: parent.height - 12px;
-            border-radius: 18px;
+            border-radius: 22px;
             background: Theme.popup-bg;
-            border-width: Theme.is-glass ? 0px : 1px;
-            border-color: Theme.popup-border;
+            border-width: Theme.is-glass ? 0px : 1.5px;
+            border-color: #ffffff1f;
             clip: true;
+
             HorizontalLayout {
                 width: 100%;
                 height: 100%;
 
-                // ─── LEFT SIDEBAR ───
+                // ─── LEFT SIDEBAR (sb_2: 244px, #09090B, right 1px #FFFFFF14) ───
                 Rectangle {
-                    width: 158px;
-                    background: Theme.sidebar-bg;
+                    width: 244px;
+                    background: Theme.is-glass ? Theme.sidebar-bg : #09090b;
+
                     VerticalLayout {
-                        padding: 14px;
-                        spacing: 6px;
-                        Text {
-                            text: "Settings";
-                            color: Theme.text-primary;
-                            font-size: 17px;
-                            font-weight: 700;
+                        padding: 18px;
+                        spacing: 12px;
+
+                        // Brand Header (brand_3)
+                        HorizontalLayout {
+                            height: 34px;
+                            spacing: 10px;
+                            alignment: start;
+
+                            Rectangle {
+                                width: 32px;
+                                height: 32px;
+                                y: 1px;
+                                border-radius: 10px;
+                                background: #ffffff;
+
+                                Image {
+                                    width: 19px;
+                                    height: 19px;
+                                    source: Icons.spark;
+                                    colorize: #040405;
+                                    image-fit: contain;
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 1px;
+
+                                Text {
+                                    text: "GlassIsland";
+                                    color: Theme.text-primary;
+                                    font-size: 14px;
+                                    font-weight: 700;
+                                }
+
+                                Text {
+                                    text: "v1.1 · Monochrome";
+                                    color: Theme.text-muted;
+                                    font-size: 10px;
+                                    font-weight: 500;
+                                }
+                            }
                         }
-                        Rectangle { height: 4px; }
-                        SidebarTab {
-                            label: "Dynamic Island";
-                            active: root.active-tab == 0;
-                            clicked => { root.active-tab = 0; }
+
+                        // Search Settings Box (srch_1h)
+                        Rectangle {
+                            height: 34px;
+                            border-radius: 10px;
+                            background: #ffffff08;
+                            border-width: 1px;
+                            border-color: srch-in.has-focus ? #ffffff30 : #ffffff14;
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 8px;
+                                spacing: 8px;
+
+                                Image {
+                                    width: 15.5px;
+                                    height: 15.5px;
+                                    y: (parent.height - self.height) * 0.5;
+                                    source: Icons.search;
+                                    colorize: Theme.text-muted;
+                                    image-fit: contain;
+                                }
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    background: transparent;
+
+                                    if root.search-query == "": Text {
+                                        x: 0px;
+                                        y: 0px;
+                                        width: 100%;
+                                        height: 100%;
+                                        text: "Tìm cài đặt...";
+                                        color: Theme.text-muted;
+                                        font-size: 11px;
+                                        font-weight: 400;
+                                        vertical-alignment: center;
+                                    }
+
+                                    srch-in := TextInput {
+                                        x: 0px;
+                                        y: 0px;
+                                        width: 100%;
+                                        height: 100%;
+                                        text <=> root.search-query;
+                                        color: Theme.text-primary;
+                                        font-size: 11px;
+                                        font-weight: 500;
+                                        single-line: true;
+                                        vertical-alignment: center;
+                                        selection-background-color: #ffffff30;
+                                        selection-foreground-color: #ffffff;
+                                        key-pressed(ev) => {
+                                            if (ev.text == Key.Escape) {
+                                                if (root.search-query != "") {
+                                                    root.search-query = "";
+                                                    return accept;
+                                                }
+                                                root.close-settings();
+                                                return accept;
+                                            }
+                                            reject
+                                        }
+                                    }
+                                }
+
+                                if root.search-query != "": Rectangle {
+                                    width: 18px;
+                                    height: 18px;
+                                    y: (parent.height - self.height) * 0.5;
+                                    border-radius: 9px;
+                                    background: clr-s.has-hover ? #ffffff24 : #ffffff12;
+
+                                    Image {
+                                        width: 12px;
+                                        height: 12px;
+                                        source: Icons.close;
+                                        colorize: Theme.text-secondary;
+                                        image-fit: contain;
+                                    }
+
+                                    clr-s := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.search-query = ""; }
+                                    }
+                                }
+                            }
                         }
-                        SidebarTab {
-                            label: "Dock";
-                            active: root.active-tab == 1;
-                            clicked => { root.active-tab = 1; }
+
+                        // 6 Navigation Items (navs_1m)
+                        VerticalLayout {
+                            spacing: 4px;
+
+                            SidebarNavItem {
+                                icon: Icons.sliders;
+                                label: "Chung & Giao diện";
+                                active: root.active-tab == 0 && root.search-query == "";
+                                clicked => { root.switch-tab(0); }
+                            }
+                            SidebarNavItem {
+                                icon: Icons.layout-panel-top;
+                                label: "Dynamic Island";
+                                active: root.active-tab == 1 && root.search-query == "";
+                                clicked => { root.switch-tab(1); }
+                            }
+                            SidebarNavItem {
+                                icon: Icons.panel-bottom;
+                                label: "Thanh Dock";
+                                active: root.active-tab == 2 && root.search-query == "";
+                                clicked => { root.switch-tab(2); }
+                            }
+                            SidebarNavItem {
+                                icon: Icons.grid-2x2;
+                                label: "Module (01–09)";
+                                active: root.active-tab == 3 && root.search-query == "";
+                                clicked => { root.switch-tab(3); }
+                            }
+                            SidebarNavItem {
+                                icon: Icons.keyboard;
+                                label: "Phím tắt toàn cục";
+                                active: root.active-tab == 4 && root.search-query == "";
+                                clicked => { root.switch-tab(4); }
+                            }
+                            SidebarNavItem {
+                                icon: Icons.shield;
+                                label: "Lưu trữ & Cập nhật";
+                                active: root.active-tab == 5 && root.search-query == "";
+                                clicked => { root.switch-tab(5); }
+                            }
                         }
-                        SidebarTab {
-                            label: "Dock Icons";
-                            active: root.active-tab == 2;
-                            clicked => { root.active-tab = 2; }
-                        }
-                        SidebarTab {
-                            label: "App Rules";
-                            active: root.active-tab == 3;
-                            clicked => { root.active-tab = 3; }
-                        }
-                        SidebarTab {
-                            label: "Appearance";
-                            active: root.active-tab == 4;
-                            clicked => { root.active-tab = 4; }
-                        }
+
                         Rectangle { vertical-stretch: 1; }
-                        SettingPillButton {
-                            icon: root.active-theme == 1 ? Icons.spark : Icons.dot;
-                            label: root.active-theme == 1 ? "Liquid Glass" : "Obsidian Dark";
-                            active: root.active-theme == 1;
-                            active-color: #0ea5e9cc;
-                            height: 28px;
-                            clicked => { root.select-theme(root.active-theme == 1 ? 0 : 1); }
+
+                        // Surface quick-toggle pill
+                        Rectangle {
+                            height: 30px;
+                            border-radius: 10px;
+                            background: root.active-theme == 1 ? #ffffff1f : (th-ta.has-hover ? #ffffff14 : #ffffff08);
+                            border-width: 1px;
+                            border-color: root.active-theme == 1 ? #ffffff36 : #ffffff12;
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 7px;
+                                alignment: center;
+
+                                Image {
+                                    width: 15.5px;
+                                    height: 15.5px;
+                                    y: (parent.height - self.height) * 0.5;
+                                    source: root.active-theme == 1 ? Icons.spark : Icons.moon;
+                                    colorize: #ffffff;
+                                    image-fit: contain;
+                                }
+
+                                Text {
+                                    text: root.active-theme == 1 ? "Liquid Glass" : "Obsidian Dark";
+                                    color: Theme.text-primary;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            th-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.select-theme(root.active-theme == 1 ? 0 : 1); }
+                            }
                         }
-                        Rectangle { height: 2px; }
-                        Text {
-                            text: root.fps-text + " · " + root.ram-text;
-                            color: Theme.text-dim;
-                            font-size: 10px;
-                            font-weight: 600;
+
+                        // Live FPS & RAM badge
+                        HorizontalLayout {
+                            height: 16px;
+                            padding-left: 4px;
+                            padding-right: 4px;
+
+                            Text {
+                                text: root.fps-text + " · " + root.ram-text;
+                                color: Theme.text-dim;
+                                font-size: 10px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
                         }
-                        Rectangle { height: 2px; }
-                        SettingPillButton {
-                            label: "Quit App";
-                            active: false;
-                            clicked => { root.quit-app(); }
+
+                        // Quit App button
+                        Rectangle {
+                            height: 32px;
+                            border-radius: 10px;
+                            background: quit-ta.has-hover ? #ef444428 : #ffffff08;
+                            border-width: 1px;
+                            border-color: quit-ta.has-hover ? #ef444455 : #ffffff12;
+
+                            HorizontalLayout {
+                                spacing: 7px;
+                                alignment: center;
+
+                                Image {
+                                    width: 15.5px;
+                                    height: 15.5px;
+                                    y: (parent.height - self.height) * 0.5;
+                                    source: Icons.power;
+                                    colorize: quit-ta.has-hover ? #fca5a5 : Theme.text-secondary;
+                                    image-fit: contain;
+                                }
+
+                                Text {
+                                    text: "Thoát GlassIsland";
+                                    color: quit-ta.has-hover ? #fecaca : Theme.text-secondary;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            quit-ta := ActionArea {
+                                label: "Thoát ứng dụng";
+                                clicked => { root.quit-app(); }
+                            }
                         }
                     }
                 }
-                Rectangle { width: 1px; background: Theme.divider; }
 
-                // ─── RIGHT CONTENT PANEL ───
+                Rectangle { width: 1px; background: #ffffff14; }
+
+                // ─── RIGHT CONTENT PANEL (cnt_3r .. cnt_k6) ───
                 VerticalLayout {
                     horizontal-stretch: 1;
-                    padding: 16px;
-                    spacing: 12px;
+                    padding: 24px;
+                    spacing: 14px;
 
-                    // Header bar
+                    // Header bar (Title + Subtitle + Action Pill + Close X)
                     HorizontalLayout {
-                        height: 40px;
+                        height: 44px;
                         spacing: 10px;
+
                         VerticalLayout {
                             horizontal-stretch: 1;
                             alignment: center;
-                            spacing: 1px;
+                            spacing: 2px;
+
                             Text {
-                                text: root.active-tab == 0
-                                    ? "Dynamic Island"
-                                    : (root.active-tab == 1
-                                        ? "Glass Dock"
-                                        : (root.active-tab == 2
-                                            ? "Dock Icons"
-                                            : (root.active-tab == 3 ? "App Rules" : "Appearance")));
+                                text: root.search-query != ""
+                                    ? "Tìm nhanh cài đặt"
+                                    : (root.active-tab == 0 ? "Chung & Giao diện"
+                                    : (root.active-tab == 1 ? "Dynamic Island"
+                                    : (root.active-tab == 2 ? (root.dock-icons-view ? "Sắp xếp & Biểu tượng Dock" : "Thanh Dock")
+                                    : (root.active-tab == 3 ? "Quản lý Module (01–09)"
+                                    : (root.active-tab == 4 ? "Phím tắt toàn cục (Global Hotkeys)"
+                                    : "Lưu trữ, Tài khoản & Cập nhật")))));
                                 color: Theme.text-primary;
                                 font-size: 19px;
                                 font-weight: 700;
+                                overflow: elide;
                             }
+
                             Text {
-                                text: root.active-tab == 0
-                                    ? "Island shape and motion"
-                                    : (root.active-tab == 1
-                                        ? "Auto-hide, style and Windows taskbar"
-                                        : (root.active-tab == 2
-                                            ? "Add apps and change their icons"
-                                            : (root.active-tab == 3
-                                                ? "DYI visibility and per-app overrides"
-                                                : "Themes and Liquid Glass controls")));
-                                color: Theme.text-muted;
+                                text: root.search-query != ""
+                                    ? "Chọn mục cài đặt tương ứng để nhảy thẳng tới phần cấu hình."
+                                    : (root.active-tab == 0 ? "Cấu hình khởi động, hiệu năng Slint 120fps, bề mặt và bật/tắt nhanh module."
+                                    : (root.active-tab == 1 ? "Hình dáng, chuyển động lò xo, chế độ toàn màn hình và quy tắc từng ứng dụng."
+                                    : (root.active-tab == 2 ? (root.dock-icons-view ? "Ghim thêm ứng dụng hoặc đổi biểu tượng tùy chỉnh trên Thanh Dock." : "Tùy chỉnh thành phần trên Thanh Dock (App, Khay hệ thống, Đồng hồ 2 dòng, Nút Nguồn) & tự ẩn.")
+                                    : (root.active-tab == 3 ? "Bật/tắt từng chức năng trên Dynamic Island và truy cập nhanh từng module."
+                                    : (root.active-tab == 4 ? "Các tổ hợp phím tắt hoạt động xuyên suốt kể cả khi đang mở ứng dụng khác."
+                                    : "Quản lý thư mục mặc định, kết nối Telegram Cloud, sao lưu JSON và cập nhật phiên bản.")))));
+                                color: Theme.text-secondary;
                                 font-size: 11.5px;
+                                font-weight: 400;
                                 overflow: elide;
                             }
                         }
 
-                        if root.active-tab == 2: Rectangle {
-                            width: 104px;
+                        // Contextual Header Action Pill
+                        if root.search-query == "" && root.active-tab == 0: Rectangle {
                             height: 30px;
-                            y: 2px;
-                            border-radius: 9px;
-                            background: add-ta.has-hover ? #2563eb : #3b82f6;
-                            IconLabel { icon: Icons.add; text: "Add App"; tint: #ffffff; font-size: 12px; font-weight: 650; }
-                            add-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.add-app-to-dock(); }
-                            }
+                            width: hdr0-t.preferred-width + 26px;
+                            y: 7px;
+                            border-radius: 15px;
+                            background: hdr0-ta.has-hover ? #ffffff22 : #ffffff12;
+                            hdr0-t := Text { text: "Khôi phục mặc định"; color: Theme.text-primary; font-size: 11px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                            hdr0-ta := TouchArea { mouse-cursor: pointer; clicked => { root.reset-all-defaults(); } }
                         }
 
-                        if root.active-tab == 3: Rectangle {
-                            width: 108px;
+                        if root.search-query == "" && root.active-tab == 1: Rectangle {
                             height: 30px;
-                            y: 2px;
-                            border-radius: 9px;
-                            background: add-rule-ta.has-hover ? #2563eb : #3b82f6;
-                            IconLabel { icon: Icons.add; text: "Add Rule"; tint: #ffffff; font-size: 12px; font-weight: 650; }
-                            add-rule-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.add-app-rule(); }
-                            }
+                            width: hdr1-t.preferred-width + 26px;
+                            y: 7px;
+                            border-radius: 15px;
+                            background: hdr1-ta.has-hover ? #ffffff22 : #ffffff12;
+                            hdr1-t := Text { text: "Xem thử Island"; color: Theme.text-primary; font-size: 11px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                            hdr1-ta := TouchArea { mouse-cursor: pointer; clicked => { root.preview-motion(); } }
                         }
 
-                        if root.active-tab == 4 && root.active-theme == 1: Rectangle {
-                            width: 96px;
+                        if root.search-query == "" && root.active-tab == 2 && root.dock-icons-view: Rectangle {
                             height: 30px;
-                            y: 2px;
-                            border-radius: 9px;
-                            background: rst-glass-ta.has-hover ? Theme.btn-hover : Theme.btn-bg;
-                            border-width: 1px;
-                            border-color: Theme.btn-border;
-                            Text {
-                                text: "Reset Glass";
-                                color: Theme.text-secondary;
-                                font-size: 11.5px;
-                                font-weight: 650;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                            rst-glass-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.reset-glass(); }
-                            }
+                            width: hdr2a-t.preferred-width + 26px;
+                            y: 7px;
+                            border-radius: 15px;
+                            background: hdr2a-ta.has-hover ? #ffffffe6 : #ffffff;
+                            hdr2a-t := Text { text: "+ Thêm ứng dụng"; color: #040405; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            hdr2a-ta := TouchArea { mouse-cursor: pointer; clicked => { root.add-app-to-dock(); } }
                         }
 
-                        // Close button
+                        if root.search-query == "" && root.active-tab == 2: Rectangle {
+                            height: 30px;
+                            width: hdr2-t.preferred-width + 26px;
+                            y: 7px;
+                            border-radius: 15px;
+                            background: hdr2-ta.has-hover ? #ffffff22 : #ffffff12;
+                            hdr2-t := Text { text: root.dock-icons-view ? "← Cài đặt Dock" : "Sắp xếp Icon"; color: Theme.text-primary; font-size: 11px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                            hdr2-ta := TouchArea { mouse-cursor: pointer; clicked => { root.dock-icons-view = !root.dock-icons-view; } }
+                        }
+
+                        if root.search-query == "" && root.active-tab == 3: Rectangle {
+                            height: 30px;
+                            width: hdr3-t.preferred-width + 26px;
+                            y: 7px;
+                            border-radius: 15px;
+                            background: hdr3-ta.has-hover ? #ffffff22 : #ffffff12;
+                            hdr3-t := Text { text: "Bật tất cả"; color: Theme.text-primary; font-size: 11px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                            hdr3-ta := TouchArea { mouse-cursor: pointer; clicked => { root.enable-all-modules(); } }
+                        }
+
+                        if root.search-query == "" && root.active-tab == 4: Rectangle {
+                            height: 30px;
+                            width: hdr4-t.preferred-width + 26px;
+                            y: 7px;
+                            border-radius: 15px;
+                            background: hdr4-ta.has-hover ? #ffffff22 : #ffffff12;
+                            hdr4-t := Text { text: "Đặt lại phím tắt"; color: Theme.text-primary; font-size: 11px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                            hdr4-ta := TouchArea { mouse-cursor: pointer; clicked => { root.reset-hotkeys(); } }
+                        }
+
+                        if root.search-query == "" && root.active-tab == 5: Rectangle {
+                            height: 30px;
+                            width: hdr5-t.preferred-width + 26px;
+                            y: 7px;
+                            border-radius: 15px;
+                            background: hdr5-ta.has-hover ? #ffffff22 : #ffffff12;
+                            hdr5-t := Text { text: "Kiểm tra cập nhật"; color: Theme.text-primary; font-size: 11px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                            hdr5-ta := TouchArea { mouse-cursor: pointer; clicked => { root.check-updates(); } }
+                        }
+
+                        // Close Button
                         Rectangle {
                             width: 30px;
                             height: 30px;
-                            y: 2px;
-                            border-radius: 9px;
-                            background: close-ta.has-hover ? Theme.btn-hover : Theme.btn-bg;
+                            y: 7px;
+                            border-radius: 15px;
+                            background: close-ta.has-hover ? #ffffff22 : #ffffff0d;
                             border-width: 1px;
-                            border-color: close-ta.has-focus ? Theme.focus-ring : Theme.btn-border;
-                            Image { source: Icons.close; colorize: Theme.text-primary; width: 15px; height: 15px; image-fit: contain; }
+                            border-color: close-ta.has-focus ? #ffffff : #ffffff14;
+                            Image { source: Icons.close; colorize: Theme.text-primary; width: 16.5px; height: 16.5px; image-fit: contain; }
                             close-ta := ActionArea {
-                                label: "Close settings";
+                                label: "Đóng cài đặt";
                                 clicked => { root.close-settings(); }
                             }
                         }
                     }
-                    Rectangle { height: 1px; background: Theme.divider; }
 
-                    // ─── TAB 0: DYNAMIC ISLAND ───
+                    Rectangle { height: 1px; background: #ffffff14; }
 
-                    if root.active-tab == 0: VerticalLayout {
+                    // ─── QUICK SEARCH DIRECTORY (when sidebar search is non-empty) ───
+                    if root.search-query != "": VerticalLayout {
                         vertical-stretch: 1;
-                        spacing: 7px;
+                        spacing: 8px;
+                        alignment: start;
 
-                        // Section 1: 8 Shapes
-                        VerticalLayout {
-                            spacing: 6px;
-                            HorizontalLayout {
-                                spacing: 6px;
+                        Text {
+                            text: "CHUYỂN NHANH ĐẾN MỤC CÀI ĐẶT";
+                            color: Theme.text-muted;
+                            font-size: 10px;
+                            font-weight: 600;
+                        }
+
+                        SettingRowCard {
+                            title: "Chung & Giao diện · Khởi chạy, 120fps, Liquid Glass";
+                            subtitle: "Khởi chạy cùng Windows, Obsidian Dark / Liquid Glass & bật nhanh 9 module";
+                            pill-text: "Mở tab ›";
+                            clicked => { root.switch-tab(0); }
+                        }
+                        SettingRowCard {
+                            title: "Dynamic Island · 8 hình dáng, Lò xo & Quy tắc ứng dụng";
+                            subtitle: "Pill, Notch, Split, Stealth, độ cứng/giảm chấn và chế độ toàn màn hình";
+                            pill-text: "Mở tab ›";
+                            clicked => { root.switch-tab(1); }
+                        }
+                        SettingRowCard {
+                            title: "Thanh Dock · Tự ẩn, Magnify, Khay hệ thống & Biểu tượng";
+                            subtitle: "Ẩn Taskbar Windows, bật/tắt Khay hệ thống, Đồng hồ 2 dòng, Nút Nguồn";
+                            pill-text: "Mở tab ›";
+                            clicked => { root.switch-tab(2); }
+                        }
+                        SettingRowCard {
+                            title: "Quản lý Module (01–09) · Media, OCR, FFmpeg, Shazam, Torrent, Telegram";
+                            subtitle: "Bật/tắt và mở nhanh từng chức năng trên Dynamic Island";
+                            pill-text: "Mở tab ›";
+                            clicked => { root.switch-tab(3); }
+                        }
+                        SettingRowCard {
+                            title: "Phím tắt toàn cục · Alt+Space, Alt+T, F6, Win+Shift+S";
+                            subtitle: "Xem và tùy chỉnh phím tắt hệ thống & Auto Click";
+                            pill-text: "Mở tab ›";
+                            clicked => { root.switch-tab(4); }
+                        }
+                        SettingRowCard {
+                            title: "Lưu trữ, Tài khoản & Cập nhật · Thư mục tải, Telegram Vault, Backup JSON";
+                            subtitle: "Mở thư mục tải, xuất cấu hình .json và kiểm tra phiên bản";
+                            pill-text: "Mở tab ›";
+                            clicked => { root.switch-tab(5); }
+                        }
+                    }
+
+                    // ═══════════════════════════════════════════════════════════
+                    // TAB 0: CHUNG & GIAO DIỆN (matches win_1)
+                    // ═══════════════════════════════════════════════════════════
+                    if root.search-query == "" && root.active-tab == 0: Flickable {
+                        vertical-stretch: 1;
+                        content-height: tab0-body.preferred-height;
+
+                        tab0-body := VerticalLayout {
+                            width: parent.width;
+                            spacing: 14px;
+                            alignment: start;
+
+                            // Group 1: HỆ THỐNG & HIỆU NĂNG
+                            VerticalLayout {
+                                spacing: 7px;
+
                                 Text {
-                                    text: "ISLAND SHAPE";
-                                    color: Theme.text-dim;
+                                    text: "HỆ THỐNG & HIỆU NĂNG";
+                                    color: Theme.text-muted;
                                     font-size: 10px;
-                                    font-weight: 700;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
+                                    font-weight: 600;
                                 }
-                                SettingPillButton {
-                                    icon: Icons.reset; label: "Reset Pos";
-                                    active: root.is-offset;
-                                    active-color: #3b82f6;
-                                    width: 88px;
-                                    height: 24px;
-                                    clicked => { root.reset-position(); }
+
+                                SettingRowCard {
+                                    title: "Khởi chạy cùng Windows";
+                                    subtitle: "Tự động mở Dynamic Island & Thanh Dock khi đăng nhập";
+                                    pill-text: root.startup-enabled ? "Bật" : "Tắt";
+                                    pill-active: root.startup-enabled;
+                                    clicked => { root.toggle-startup(); }
                                 }
-                                SettingPillButton {
-                                    label: root.is-pinned ? "Pinned Open" : "Pin Open";
-                                    active: root.is-pinned;
-                                    active-color: #0ea5e9;
-                                    width: 96px;
-                                    height: 24px;
+
+                                SettingRowCard {
+                                    title: "Tần số quét hiệu ứng (Slint)";
+                                    subtitle: "Đồng bộ tốc độ khung hình theo màn hình · Đang chạy " + root.fps-text;
+                                    pill-text: "120 fps";
+                                    interactive: false;
+                                }
+
+                                SettingRowCard {
+                                    title: "Ngôn ngữ giao diện";
+                                    subtitle: "Áp dụng cho toàn bộ Dynamic Island, Thanh Dock và Web LAN";
+                                    pill-text: "Tiếng Việt";
+                                    interactive: false;
+                                }
+                            }
+
+                            // Group 2: QUẢN LÝ MODULE TRÊN ISLAND (01–09) — 3×3 Grid (grp2_4m)
+                            VerticalLayout {
+                                spacing: 7px;
+
+                                Text {
+                                    text: "QUẢN LÝ MODULE TRÊN ISLAND (01–09)";
+                                    color: Theme.text-muted;
+                                    font-size: 10px;
+                                    font-weight: 600;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    ModuleGridCard { horizontal-stretch: 1; icon: Icons.music; label: "01 · Media"; enabled: root.mod-0-on; clicked => { root.toggle-module(0); } }
+                                    ModuleGridCard { horizontal-stretch: 1; icon: Icons.cpu; label: "02 · Hệ thống"; enabled: root.mod-1-on; clicked => { root.toggle-module(1); } }
+                                    ModuleGridCard { horizontal-stretch: 1; icon: Icons.qr-code; label: "03 · Gửi File QR"; enabled: root.mod-2-on; clicked => { root.toggle-module(2); } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    ModuleGridCard { horizontal-stretch: 1; icon: Icons.pointer-click; label: "04 · Auto Click"; enabled: root.mod-3-on; clicked => { root.toggle-module(3); } }
+                                    ModuleGridCard { horizontal-stretch: 1; icon: Icons.scan-text; label: "05 · Scan & Dịch"; enabled: root.mod-4-on; clicked => { root.toggle-module(4); } }
+                                    ModuleGridCard { horizontal-stretch: 1; icon: Icons.film; label: "06 · FFmpeg"; enabled: root.mod-5-on; clicked => { root.toggle-module(5); } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    ModuleGridCard { horizontal-stretch: 1; icon: Icons.audio-lines; label: "07 · Nhận diện nhạc"; enabled: root.mod-6-on; clicked => { root.toggle-module(6); } }
+                                    ModuleGridCard { horizontal-stretch: 1; icon: Icons.download; label: "08 · Torrent"; enabled: root.mod-7-on; clicked => { root.toggle-module(7); } }
+                                    ModuleGridCard { horizontal-stretch: 1; icon: Icons.cloud; label: "09 · TG Cloud"; enabled: root.mod-8-on; clicked => { root.toggle-module(8); } }
+                                }
+                            }
+
+                            // Group 3: GIAO DIỆN & BỀ MẶT (Obsidian Dark / Liquid Glass)
+                            VerticalLayout {
+                                spacing: 8px;
+
+                                HorizontalLayout {
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: "CHẤT LIỆU BỀ MẶT (MONOCHROME / LIQUID GLASS)";
+                                        color: Theme.text-muted;
+                                        font-size: 10px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+
+                                    if root.active-theme == 1: Rectangle {
+                                        height: 22px;
+                                        width: rg-t.preferred-width + 18px;
+                                        border-radius: 11px;
+                                        background: rg-ta.has-hover ? #ffffff22 : #ffffff12;
+                                        rg-t := Text { text: "Đặt lại kính"; color: Theme.text-secondary; font-size: 10px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                                        rg-ta := TouchArea { mouse-cursor: pointer; clicked => { root.reset-glass(); } }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    // Obsidian Dark
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 76px;
+                                        border-radius: 12px;
+                                        background: root.active-theme == 0 ? #ffffff14 : (t0-ta.has-hover ? #ffffff0f : #ffffff08);
+                                        border-width: root.active-theme == 0 ? 1.5px : 1px;
+                                        border-color: root.active-theme == 0 ? #ffffff : #ffffff14;
+
+                                        VerticalLayout {
+                                            padding: 10px;
+                                            spacing: 6px;
+
+                                            Rectangle {
+                                                height: 22px;
+                                                border-radius: 11px;
+                                                background: #040405;
+                                                border-width: 1px;
+                                                border-color: #ffffff24;
+                                                HorizontalLayout {
+                                                    padding-left: 10px;
+                                                    padding-right: 10px;
+                                                    alignment: space-between;
+                                                    Rectangle { width: 22px; height: 5px; y: 8.5px; border-radius: 2.5px; background: #ffffff; }
+                                                    Rectangle { width: 32px; height: 5px; y: 8.5px; border-radius: 2.5px; background: #71717a; }
+                                                }
+                                            }
+
+                                            HorizontalLayout {
+                                                Text { horizontal-stretch: 1; text: "Obsidian Dark"; color: Theme.text-primary; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                                                Text { text: "OLED thuần đen"; color: Theme.text-muted; font-size: 10px; vertical-alignment: center; }
+                                            }
+                                        }
+                                        t0-ta := TouchArea { mouse-cursor: pointer; clicked => { root.select-theme(0); } }
+                                    }
+
+                                    // Liquid Glass
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 76px;
+                                        border-radius: 12px;
+                                        background: root.active-theme == 1 ? #ffffff14 : (t1-ta.has-hover ? #ffffff0f : #ffffff08);
+                                        border-width: root.active-theme == 1 ? 1.5px : 1px;
+                                        border-color: root.active-theme == 1 ? #ffffff : #ffffff14;
+
+                                        VerticalLayout {
+                                            padding: 10px;
+                                            spacing: 6px;
+
+                                            Rectangle {
+                                                height: 22px;
+                                                border-radius: 11px;
+                                                background: @linear-gradient(155deg, #ffffff55 0%, #a1a1aa30 50%, #ffffff40 100%);
+                                                border-width: 1px;
+                                                border-color: #ffffff88;
+                                                HorizontalLayout {
+                                                    padding-left: 10px;
+                                                    padding-right: 10px;
+                                                    alignment: space-between;
+                                                    Rectangle { width: 22px; height: 5px; y: 8.5px; border-radius: 2.5px; background: #ffffff; }
+                                                    Rectangle { width: 32px; height: 5px; y: 8.5px; border-radius: 2.5px; background: #ffffff88; }
+                                                }
+                                            }
+
+                                            HorizontalLayout {
+                                                Text { horizontal-stretch: 1; text: "Liquid Glass"; color: Theme.text-primary; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                                                Text { text: root.live-glass-active ? "Khúc xạ trực tiếp" : "Kính mờ quang học"; color: Theme.text-muted; font-size: 10px; vertical-alignment: center; }
+                                            }
+                                        }
+                                        t1-ta := TouchArea { mouse-cursor: pointer; clicked => { root.select-theme(1); } }
+                                    }
+                                }
+
+                                if root.active-theme == 1: VerticalLayout {
+                                    spacing: 8px;
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        MonoPillButton { label: "Crystal"; active: root.glass-style == 0; horizontal-stretch: 1; clicked => { root.select-glass-style(0); } }
+                                        MonoPillButton { label: "Smoked"; active: root.glass-style == 1; horizontal-stretch: 1; clicked => { root.select-glass-style(1); } }
+                                        MonoPillButton { label: "Aurora"; active: root.glass-style == 2; horizontal-stretch: 1; clicked => { root.select-glass-style(2); } }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 14px;
+                                        MonoSlider { horizontal-stretch: 1; title: "Độ mờ (Blur)"; step-size: 1.0; value-text: round(root.glass-blur) + " px"; min-val: 4.0; max-val: 24.0; value <=> root.glass-blur; changed(v) => { root.update-glass-blur(v); } }
+                                        MonoSlider { horizontal-stretch: 1; title: "Khúc xạ"; value-text: round(root.glass-refraction * 100.0) + "%"; min-val: 0.0; max-val: 1.0; value <=> root.glass-refraction; changed(v) => { root.update-glass-refraction(v); } }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 14px;
+                                        MonoSlider { horizontal-stretch: 1; title: "Phủ sương (Frost)"; value-text: round(root.glass-frost * 100.0) + "%"; min-val: 0.0; max-val: 1.0; value <=> root.glass-frost; changed(v) => { root.update-glass-frost(v); } }
+                                        MonoSlider { horizontal-stretch: 1; title: "Ánh viền (Specular)"; value-text: round(root.glass-specular * 100.0) + "%"; min-val: 0.0; max-val: 1.0; value <=> root.glass-specular; changed(v) => { root.update-glass-specular(v); } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ═══════════════════════════════════════════════════════════
+                    // TAB 1: DYNAMIC ISLAND (matches win_1o + full physics & app rules)
+                    // ═══════════════════════════════════════════════════════════
+                    if root.search-query == "" && root.active-tab == 1: Flickable {
+                        vertical-stretch: 1;
+                        content-height: tab1-body.preferred-height;
+
+                        tab1-body := VerticalLayout {
+                            width: parent.width;
+                            spacing: 14px;
+                            alignment: start;
+
+                            // Group 1: HÌNH DÁNG & VỊ TRÍ
+                            VerticalLayout {
+                                spacing: 7px;
+
+                                Text {
+                                    text: "HÌNH DÁNG & VỊ TRÍ";
+                                    color: Theme.text-muted;
+                                    font-size: 10px;
+                                    font-weight: 600;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    MonoPillButton { label: "Pill"; shape-index: 0; active: root.active-shape == 0; horizontal-stretch: 1; clicked => { root.select-shape(0); } }
+                                    MonoPillButton { label: "Notch"; shape-index: 1; active: root.active-shape == 1; horizontal-stretch: 1; clicked => { root.select-shape(1); } }
+                                    MonoPillButton { label: "Split"; shape-index: 2; active: root.active-shape == 2; horizontal-stretch: 1; clicked => { root.select-shape(2); } }
+                                    MonoPillButton { label: "Winged"; shape-index: 3; active: root.active-shape == 3; horizontal-stretch: 1; clicked => { root.select-shape(3); } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    MonoPillButton { label: "Cut 45°"; shape-index: 4; active: root.active-shape == 4; horizontal-stretch: 1; clicked => { root.select-shape(4); } }
+                                    MonoPillButton { label: "Trapezoid"; shape-index: 5; active: root.active-shape == 5; horizontal-stretch: 1; clicked => { root.select-shape(5); } }
+                                    MonoPillButton { label: "Stealth"; shape-index: 6; active: root.active-shape == 6; horizontal-stretch: 1; clicked => { root.select-shape(6); } }
+                                    MonoPillButton { label: "Orb"; shape-index: 7; active: root.active-shape == 7; horizontal-stretch: 1; clicked => { root.select-shape(7); } }
+                                }
+
+                                SettingRowCard {
+                                    title: "Ghim mở rộng Dynamic Island";
+                                    subtitle: "Giữ bảng điều khiển mở liên tục cho đến khi nhấn bỏ ghim hoặc Esc";
+                                    pill-text: root.is-pinned ? "Đang ghim" : "Tắt";
+                                    pill-active: root.is-pinned;
                                     clicked => { root.toggle-pin(); }
                                 }
-                            }
-                            HorizontalLayout {
-                                spacing: 6px;
-                                SettingPillButton { label: "Pill"; shape-index: 0; active: root.active-shape == 0; horizontal-stretch: 1; clicked => { root.select-shape(0); } }
-                                SettingPillButton { label: "Notch"; shape-index: 1; active: root.active-shape == 1; horizontal-stretch: 1; clicked => { root.select-shape(1); } }
-                                SettingPillButton { label: "Split"; shape-index: 2; active: root.active-shape == 2; horizontal-stretch: 1; clicked => { root.select-shape(2); } }
-                                SettingPillButton { label: "Winged"; shape-index: 3; active: root.active-shape == 3; horizontal-stretch: 1; clicked => { root.select-shape(3); } }
-                            }
-                            HorizontalLayout {
-                                spacing: 6px;
-                                SettingPillButton { label: "Cut 45°"; shape-index: 4; active: root.active-shape == 4; horizontal-stretch: 1; clicked => { root.select-shape(4); } }
-                                SettingPillButton { label: "Trapezoid"; shape-index: 5; active: root.active-shape == 5; horizontal-stretch: 1; clicked => { root.select-shape(5); } }
-                                SettingPillButton { label: "Stealth"; shape-index: 6; active: root.active-shape == 6; horizontal-stretch: 1; clicked => { root.select-shape(6); } }
-                                SettingPillButton { label: "Orb"; shape-index: 7; active: root.active-shape == 7; horizontal-stretch: 1; clicked => { root.select-shape(7); } }
-                            }
-                        }
-                        Rectangle { height: 1px; background: #ffffff10; }
 
-                        // Section 2: Spring Presets
-                        VerticalLayout {
-                            spacing: 6px;
-                            Text {
-                                text: "SPRING MOTION PRESET";
-                                color: Theme.text-dim;
-                                font-size: 10px;
-                                font-weight: 700;
+                                SettingRowCard {
+                                    title: "Vị trí ngang mép trên (Top Offset)";
+                                    subtitle: "Kéo thả Island sang trái/phải để dời vị trí hoặc nhấn đặt lại chính giữa";
+                                    pill-text: root.is-offset ? "Đặt lại giữa" : "Chính giữa";
+                                    pill-active: root.is-offset;
+                                    clicked => { root.reset-position(); }
+                                }
                             }
-                            HorizontalLayout {
-                                spacing: 6px;
-                                SettingPillButton { label: "Apple Snappy"; active: root.active-preset == 0; horizontal-stretch: 1; clicked => { root.select-preset(0); root.preview-motion(); } }
-                                SettingPillButton { label: "Liquid Bouncy"; active: root.active-preset == 1; horizontal-stretch: 1; clicked => { root.select-preset(1); root.preview-motion(); } }
-                                SettingPillButton { label: "Glass Smooth"; active: root.active-preset == 2; horizontal-stretch: 1; clicked => { root.select-preset(2); root.preview-motion(); } }
-                                SettingPillButton { label: "Heavy Slow"; active: root.active-preset == 3; horizontal-stretch: 1; clicked => { root.select-preset(3); root.preview-motion(); } }
-                            }
-                        }
 
-                        // Section 3: Fine-tuning sliders
-                        VerticalLayout {
-                            spacing: 8px;
-                            HorizontalLayout {
-                                spacing: 16px;
-                                SettingSlider {
-                                    horizontal-stretch: 1;
-                                    title: "Stiffness";
-                                    step-size: 1.0;
-                                    value-text: round(root.stiffness);
-                                    min-val: 80.0;
-                                    max-val: 600.0;
-                                    value <=> root.stiffness;
-                                    changed(v) => { root.update-stiffness(v); }
+                            // Group 2: CHUYỂN ĐỘNG LÒ XO (SPRING PHYSICS)
+                            VerticalLayout {
+                                spacing: 8px;
+
+                                Text {
+                                    text: "CHUYỂN ĐỘNG LÒ XO (120HZ SPRING)";
+                                    color: Theme.text-muted;
+                                    font-size: 10px;
+                                    font-weight: 600;
                                 }
-                                SettingSlider {
-                                    horizontal-stretch: 1;
-                                    title: "Damping";
-                                    step-size: 0.1;
-                                    value-text: round(root.damping * 10.0) / 10.0;
-                                    min-val: 8.0;
-                                    max-val: 55.0;
-                                    value <=> root.damping;
-                                    changed(v) => { root.update-damping(v); }
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    MonoPillButton { label: "Apple Snappy"; active: root.active-preset == 0; horizontal-stretch: 1; clicked => { root.select-preset(0); root.preview-motion(); } }
+                                    MonoPillButton { label: "Liquid Bouncy"; active: root.active-preset == 1; horizontal-stretch: 1; clicked => { root.select-preset(1); root.preview-motion(); } }
+                                    MonoPillButton { label: "Glass Smooth"; active: root.active-preset == 2; horizontal-stretch: 1; clicked => { root.select-preset(2); root.preview-motion(); } }
+                                    MonoPillButton { label: "Heavy Slow"; active: root.active-preset == 3; horizontal-stretch: 1; clicked => { root.select-preset(3); root.preview-motion(); } }
                                 }
-                            }
-                            HorizontalLayout {
-                                spacing: 16px;
-                                SettingSlider {
-                                    horizontal-stretch: 1;
-                                    title: "Mass";
-                                    value-text: round(root.mass * 100.0) / 100.0;
-                                    min-val: 0.4;
-                                    max-val: 2.5;
-                                    value <=> root.mass;
-                                    changed(v) => { root.update-mass(v); }
+
+                                HorizontalLayout {
+                                    spacing: 14px;
+                                    MonoSlider { horizontal-stretch: 1; title: "Độ cứng (Stiffness)"; step-size: 1.0; value-text: round(root.stiffness); min-val: 80.0; max-val: 600.0; value <=> root.stiffness; changed(v) => { root.update-stiffness(v); } }
+                                    MonoSlider { horizontal-stretch: 1; title: "Giảm chấn (Damping)"; step-size: 0.1; value-text: round(root.damping * 10.0) / 10.0; min-val: 8.0; max-val: 55.0; value <=> root.damping; changed(v) => { root.update-damping(v); } }
                                 }
-                                SettingSlider {
-                                    horizontal-stretch: 1;
-                                    title: "Time Scale";
-                                    value-text: (round(root.time-scale * 100.0) / 100.0) + "x";
-                                    min-val: 0.2;
-                                    max-val: 1.5;
-                                    value <=> root.time-scale;
-                                    changed(v) => { root.update-time-scale(v); }
+
+                                HorizontalLayout {
+                                    spacing: 14px;
+                                    MonoSlider { horizontal-stretch: 1; title: "Khối lượng (Mass)"; value-text: round(root.mass * 100.0) / 100.0; min-val: 0.4; max-val: 2.5; value <=> root.mass; changed(v) => { root.update-mass(v); } }
+                                    MonoSlider { horizontal-stretch: 1; title: "Tốc độ thời gian"; value-text: (round(root.time-scale * 100.0) / 100.0) + "x"; min-val: 0.2; max-val: 1.5; value <=> root.time-scale; changed(v) => { root.update-time-scale(v); } }
                                 }
-                            }
-                        }
-                        HorizontalLayout {
-                            height: 32px; spacing: 10px;
-                            Rectangle {
-                                horizontal-stretch: 1; border-radius: 8px;
-                                background: Theme.card-bg-deep; clip: true;
+
+                                // Live Spring Preview Track
                                 Rectangle {
-                                    width: clamp(root.preview-width * 1px, 12px, parent.width);
-                                    height: 10px; border-radius: 5px; background: Theme.focus-ring;
+                                    height: 24px;
+                                    border-radius: 10px;
+                                    background: #ffffff08;
+                                    border-width: 1px;
+                                    border-color: #ffffff12;
+                                    clip: true;
+
+                                    Rectangle {
+                                        x: (parent.width - self.width) * 0.5;
+                                        y: 7px;
+                                        width: clamp(root.preview-width * 2.4px, 24px, parent.width - 20px);
+                                        height: 10px;
+                                        border-radius: 5px;
+                                        background: #ffffff;
+                                    }
                                 }
                             }
-                            SettingPillButton { width: 108px; label: "Preview motion"; clicked => { root.preview-motion(); } }
-                        }
-                        Rectangle { vertical-stretch: 1; }
-                        Text {
-                            text: "Hover to expand · Click the island to pin · Esc closes settings";
-                            color: Theme.text-dim;
-                            font-size: 10px;
+
+                            // Group 3: TƯƠNG TÁC TOÀN MÀN HÌNH & QUY TẮC ỨNG DỤNG
+                            VerticalLayout {
+                                spacing: 7px;
+
+                                HorizontalLayout {
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: "CHẾ ĐỘ TOÀN MÀN HÌNH / GAME & QUY TẮC ỨNG DỤNG";
+                                        color: Theme.text-muted;
+                                        font-size: 10px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                    if root.active-fg-text != "": Text {
+                                        text: root.active-fg-text;
+                                        color: Theme.text-secondary;
+                                        font-size: 10px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    MonoPillButton { label: "Tắt"; active: root.fullscreen-mode == 0; horizontal-stretch: 1; clicked => { root.select-fullscreen-mode(0); } }
+                                    MonoPillButton { label: "Làm mờ (Dim)"; active: root.fullscreen-mode == 1; horizontal-stretch: 1; clicked => { root.select-fullscreen-mode(1); } }
+                                    MonoPillButton { label: "Stealth"; active: root.fullscreen-mode == 2; horizontal-stretch: 1; clicked => { root.select-fullscreen-mode(2); } }
+                                    MonoPillButton { label: "Ẩn hẳn"; active: root.fullscreen-mode == 3; horizontal-stretch: 1; clicked => { root.select-fullscreen-mode(3); } }
+                                }
+
+                                MonoSlider {
+                                    title: "Độ mờ khi chế độ Dim (Xuyên chuột)";
+                                    value-text: round(root.dim-opacity * 100.0) + "%";
+                                    min-val: 0.20;
+                                    max-val: 0.95;
+                                    value <=> root.dim-opacity;
+                                    changed(v) => { root.update-dim-opacity(v); }
+                                }
+
+                                // Per-app rules header + Add button
+                                HorizontalLayout {
+                                    height: 26px;
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: "Quy tắc riêng theo ứng dụng (" + root.app-rules.length + ")";
+                                        color: Theme.text-secondary;
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                    Rectangle {
+                                        height: 24px;
+                                        width: ar-t.preferred-width + 20px;
+                                        border-radius: 12px;
+                                        background: ar-ta.has-hover ? #ffffff24 : #ffffff14;
+                                        ar-t := Text { text: "+ Thêm quy tắc"; color: Theme.text-primary; font-size: 10px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                        ar-ta := TouchArea { mouse-cursor: pointer; clicked => { root.add-app-rule(); } }
+                                    }
+                                }
+
+                                if root.app-rules.length == 0: Rectangle {
+                                    height: 44px;
+                                    border-radius: 12px;
+                                    background: #ffffff06;
+                                    border-width: 1px;
+                                    border-color: #ffffff10;
+                                    Text {
+                                        text: "Chưa có quy tắc riêng — Nhấn \"+ Thêm quy tắc\" để chọn tệp .exe (game, trình duyệt...)";
+                                        color: Theme.text-muted;
+                                        font-size: 10.5px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                for rule in root.app-rules: Rectangle {
+                                    height: 44px;
+                                    border-radius: 12px;
+                                    background: #ffffff08;
+                                    border-width: 1px;
+                                    border-color: #ffffff12;
+
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 10px;
+                                        spacing: 8px;
+
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 1px;
+                                            Text { text: rule.app-name; color: Theme.text-primary; font-size: 12px; font-weight: 600; overflow: elide; }
+                                            Text { text: rule.process-name; color: Theme.text-muted; font-size: 10px; overflow: elide; }
+                                        }
+
+                                        Rectangle {
+                                            width: 96px;
+                                            height: 24px;
+                                            y: (parent.height - self.height) * 0.5;
+                                            border-radius: 12px;
+                                            background: cyc-ta.has-hover ? #ffffff24 : #ffffff14;
+                                            Text { text: rule.action-label; color: Theme.text-primary; font-size: 10px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                            cyc-ta := TouchArea { mouse-cursor: pointer; clicked => { root.cycle-app-rule(rule.idx); } }
+                                        }
+
+                                        Rectangle {
+                                            width: 24px;
+                                            height: 24px;
+                                            y: (parent.height - self.height) * 0.5;
+                                            border-radius: 12px;
+                                            background: del-ta.has-hover ? #ef444438 : #ffffff0d;
+                                            Image { source: Icons.close; colorize: del-ta.has-hover ? #fecaca : Theme.text-secondary; width: 13.5px; height: 13.5px; image-fit: contain; }
+                                            del-ta := TouchArea { mouse-cursor: pointer; clicked => { root.remove-app-rule(rule.idx); } }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
-                    // ─── TAB 1: DOCK SETTINGS ───
-
-                    if root.active-tab == 1: VerticalLayout {
+                    // ═══════════════════════════════════════════════════════════
+                    // TAB 2: THANH DOCK (matches win_a8 + inline Dock Icons manager)
+                    // ═══════════════════════════════════════════════════════════
+                    if root.search-query == "" && root.active-tab == 2 && !root.dock-icons-view: Flickable {
                         vertical-stretch: 1;
-                        spacing: 10px;
-                        VerticalLayout {
-                            spacing: 8px;
-                            Text {
-                                text: "VISIBILITY & TASKBAR";
-                                color: Theme.text-dim;
-                                font-size: 10px;
-                                font-weight: 700;
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                SettingPillButton {
-                                    label: root.dock-visible ? "Glass Dock: ON" : "Glass Dock: OFF";
-                                    active: root.dock-visible;
-                                    active-color: #10b981;
-                                    horizontal-stretch: 1;
-                                    height: 34px;
+                        content-height: tab2-body.preferred-height;
+
+                        tab2-body := VerticalLayout {
+                            width: parent.width;
+                            spacing: 14px;
+                            alignment: start;
+
+                            // Group 1: HIỂN THỊ & HÀNH VI (grp_5t)
+                            VerticalLayout {
+                                spacing: 7px;
+
+                                Text {
+                                    text: "HIỂN THỊ & HÀNH VI";
+                                    color: Theme.text-muted;
+                                    font-size: 10px;
+                                    font-weight: 600;
+                                }
+
+                                SettingRowCard {
+                                    title: "Hiển thị Thanh Dock";
+                                    subtitle: "Bật hoặc tắt Thanh Dock nổi ở cạnh dưới màn hình";
+                                    pill-text: root.dock-visible ? "Bật" : "Tắt";
+                                    pill-active: root.dock-visible;
                                     clicked => { root.toggle-dock(); }
                                 }
-                                SettingPillButton {
-                                    label: root.taskbar-hidden ? "Show Windows taskbar" : "Hide Windows taskbar";
-                                    active: root.taskbar-hidden;
-                                    active-color: #f59e0b;
-                                    horizontal-stretch: 1;
-                                    height: 34px;
+
+                                SettingRowCard {
+                                    title: "Ẩn thanh Taskbar mặc định của Windows";
+                                    subtitle: "Tự động ẩn Taskbar khi chạy và khôi phục lại ngay khi thoát ứng dụng";
+                                    pill-text: root.taskbar-hidden ? "Đang ẩn" : "Đang hiện";
+                                    pill-active: root.taskbar-hidden;
                                     clicked => { root.toggle-taskbar(); }
+                                }
+
+                                SettingRowCard {
+                                    title: "Tự ẩn khi mở toàn màn hình";
+                                    subtitle: root.dock-auto-hide == 0
+                                        ? "Thanh Dock luôn hiển thị kể cả khi có cửa sổ phóng to"
+                                        : (root.dock-auto-hide == 1
+                                            ? "Thu thành vạch mảnh sát mép dưới khi có cửa sổ Phóng to / Fullscreen"
+                                            : "Luôn thu gọn thành vạch mảnh, rê chuột xuống mép dưới để hiện");
+                                    pill-text: root.dock-auto-hide == 0 ? "Tắt" : (root.dock-auto-hide == 1 ? "Toàn màn hình" : "Luôn ẩn");
+                                    pill-active: root.dock-auto-hide != 0;
+                                    clicked => { root.select-dock-auto-hide(mod(root.dock-auto-hide + 1, 3)); }
+                                }
+
+                                SettingRowCard {
+                                    title: "Kiểu dáng Thanh Dock";
+                                    subtitle: "Cạnh màn hình & kiểu viền gắn Thanh Dock nổi";
+                                    pill-text: root.dock-style == 0 ? "Cạnh dưới · Nổi" : (root.dock-style == 1 ? "Sát cạnh dưới" : "Vát góc 45°");
+                                    clicked => { root.select-dock-style(mod(root.dock-style + 1, 3)); }
+                                }
+
+                                SettingRowCard {
+                                    title: "Hiệu ứng phóng to khi rê chuột (Magnify)";
+                                    subtitle: "Phóng to icon nổi bật kèm Tooltip tên và số cửa sổ đang mở";
+                                    pill-text: root.dock-magnify ? "Bật" : "Tắt";
+                                    pill-active: root.dock-magnify;
+                                    clicked => { root.toggle-dock-magnify(); }
+                                }
+                            }
+
+                            // Group 2: THÀNH PHẦN TRÊN DOCK (grp_a2)
+                            VerticalLayout {
+                                spacing: 7px;
+
+                                Text {
+                                    text: "THÀNH PHẦN TRÊN DOCK";
+                                    color: Theme.text-muted;
+                                    font-size: 10px;
+                                    font-weight: 600;
+                                }
+
+                                SettingRowCard {
+                                    title: "Khay hệ thống (^, Tìm kiếm, USB, Wi-Fi, Loa)";
+                                    subtitle: "Hiển thị các biểu tượng truy cập nhanh ở phần giữa Thanh Dock";
+                                    pill-text: root.dock-show-tray ? "Bật" : "Tắt";
+                                    pill-active: root.dock-show-tray;
+                                    clicked => { root.toggle-dock-tray(); }
+                                }
+
+                                SettingRowCard {
+                                    title: "Đồng hồ & Ngày tháng 2 dòng";
+                                    subtitle: "Hiển thị giờ (AM/PM) và ngày tháng (dd/MM/yyyy) trên Thanh Dock";
+                                    pill-text: root.dock-show-clock ? "Bật" : "Tắt";
+                                    pill-active: root.dock-show-clock;
+                                    clicked => { root.toggle-dock-clock(); }
+                                }
+
+                                SettingRowCard {
+                                    title: "Nút Nguồn (Power) bên phải Dock";
+                                    subtitle: "Mở nhanh menu Khóa máy, Ngủ, Khởi động lại, Tắt máy";
+                                    pill-text: root.dock-show-power ? "Bật" : "Tắt";
+                                    pill-active: root.dock-show-power;
+                                    clicked => { root.toggle-dock-power(); }
                                 }
                             }
                         }
-                        Rectangle { height: 1px; background: #ffffff10; }
-                        VerticalLayout {
-                            spacing: 8px;
-                            Text {
-                                text: "AUTO-HIDE DOCK";
-                                color: Theme.text-dim;
-                                font-size: 10px;
-                                font-weight: 700;
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                SettingPillButton { label: "Off"; active: root.dock-auto-hide == 0; horizontal-stretch: 1; height: 34px; clicked => { root.select-dock-auto-hide(0); } }
-                                SettingPillButton { label: "Maximized"; active: root.dock-auto-hide == 1; horizontal-stretch: 1; height: 34px; clicked => { root.select-dock-auto-hide(1); } }
-                                SettingPillButton { label: "Always"; active: root.dock-auto-hide == 2; horizontal-stretch: 1; height: 34px; clicked => { root.select-dock-auto-hide(2); } }
-                            }
-                            Text {
-                                text: !root.dock-visible ? "Turn on Glass Dock to use auto-hide."
-                                    : root.dock-auto-hide == 0 ? "Dock stays visible, even in full screen."
-                                    : root.dock-auto-hide == 1 ? "Maximized/full screen · Move to bottom edge (Games: press Win)."
-                                    : "Always hidden · Move to bottom edge (Games: press Win).";
-                                color: Theme.text-dim;
-                                font-size: 10.5px;
-                            }
-                        }
-                        Rectangle { height: 1px; background: #ffffff10; }
-                        VerticalLayout {
-                            spacing: 8px;
-                            Text {
-                                text: "DOCK STYLE";
-                                color: Theme.text-dim;
-                                font-size: 10px;
-                                font-weight: 700;
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                SettingPillButton { label: "Floating"; active: root.dock-style == 0; horizontal-stretch: 1; height: 34px; clicked => { root.select-dock-style(0); } }
-                                SettingPillButton { label: "Edge Flush"; active: root.dock-style == 1; horizontal-stretch: 1; height: 34px; clicked => { root.select-dock-style(1); } }
-                                SettingPillButton { label: "Cut 45°"; active: root.dock-style == 2; horizontal-stretch: 1; height: 34px; clicked => { root.select-dock-style(2); } }
-                            }
-                        }
-                        Rectangle { vertical-stretch: 1; }
-                        Text {
-                            text: "GlassIsland hides the taskbar at startup and restores it on exit.";
-                            color: Theme.text-dim;
-                            font-size: 10.5px;
-                        }
                     }
 
-                    // ─── TAB 2: DOCK ICONS MANAGER ───
-
-                    if root.active-tab == 2 && root.apps.length == 0: VerticalLayout {
-                        vertical-stretch: 1;
-                        alignment: center;
-                        spacing: 6px;
-                        Text {
-                            text: "No dock apps yet";
-                            color: Theme.text-primary;
-                            font-size: 15px;
-                            font-weight: 650;
-                            horizontal-alignment: center;
-                        }
-                        Text {
-                            text: "Use Add App to pin your first app.";
-                            color: Theme.text-muted;
-                            font-size: 12px;
-                            horizontal-alignment: center;
-                        }
-                    }
-
-                    if root.active-tab == 2 && root.apps.length > 0: Flickable {
+                    // TAB 2 SUBVIEW: SẮP XẾP & BIỂU TƯỢNG DOCK (inline when "Sắp xếp Icon" clicked)
+                    if root.search-query == "" && root.active-tab == 2 && root.dock-icons-view: Flickable {
                         vertical-stretch: 1;
                         content-height: max(self.height, root.apps.length * 54px);
+
                         VerticalLayout {
                             width: parent.width;
                             spacing: 6px;
+                            alignment: start;
+
+                            if root.apps.length == 0: Rectangle {
+                                height: 120px;
+                                border-radius: 12px;
+                                background: #ffffff08;
+                                border-width: 1px;
+                                border-color: #ffffff12;
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 4px;
+                                    Text { text: "Chưa có ứng dụng nào trên Dock"; color: Theme.text-primary; font-size: 13px; font-weight: 600; horizontal-alignment: center; }
+                                    Text { text: "Nhấn \"+ Thêm ứng dụng\" ở góc trên phải để ghim ứng dụng đầu tiên."; color: Theme.text-muted; font-size: 11px; horizontal-alignment: center; }
+                                }
+                            }
+
                             for app in root.apps: Rectangle {
                                 height: 48px;
-                                border-radius: 11px;
-                                background: Theme.card-bg-alt;
+                                border-radius: 12px;
+                                background: #ffffff08;
                                 border-width: 1px;
-                                border-color: app.has-custom-icon ? #3b82f666 : Theme.card-border-subtle;
+                                border-color: app.has-custom-icon ? #ffffff30 : #ffffff12;
+
                                 HorizontalLayout {
-                                    padding-left: 10px;
-                                    padding-right: 10px;
+                                    padding-left: 12px;
+                                    padding-right: 12px;
                                     spacing: 10px;
+
                                     Rectangle {
                                         width: 32px;
                                         height: 32px;
                                         y: (parent.height - self.height) * 0.5;
                                         border-radius: 8px;
-                                        background: #0b0d12;
-                                        if !app.has-icon: Image {
-                                            width: 22px; height: 22px;
-                                            source: Icons.app;
-                                            colorize: Theme.text-secondary;
-                                        }
-                                        if app.has-icon: Image {
-                                            x: 3px;
-                                            y: 3px;
-                                            width: 26px;
-                                            height: 26px;
-                                            source: app.icon;
-                                            image-fit: contain;
-                                        }
+                                        background: #ffffff0d;
+
+                                        if !app.has-icon: Image { width: 18px; height: 18px; source: Icons.app; colorize: Theme.text-secondary; image-fit: contain; }
+                                        if app.has-icon: Image { x: 4px; y: 4px; width: 24px; height: 24px; source: app.icon; image-fit: contain; }
                                     }
+
                                     VerticalLayout {
                                         horizontal-stretch: 1;
                                         alignment: center;
                                         spacing: 1px;
+                                        Text { text: app.app-name; color: Theme.text-primary; font-size: 12px; font-weight: 600; overflow: elide; }
                                         Text {
-                                            text: app.app-name;
-                                            color: #f8fafc;
-                                            font-size: 13px;
-                                            font-weight: 600;
-                                            overflow: elide;
-                                        }
-                                        Text {
-                                            text: app.has-custom-icon ? "Custom Icon" : (app.is-pinned ? "System Icon · Pinned" : "System Icon");
-                                            color: app.has-custom-icon ? #60a5fa : #64748b;
-                                            font-size: 10.5px;
+                                            text: app.has-custom-icon ? "Biểu tượng tùy chỉnh" : (app.is-pinned ? "Biểu tượng hệ thống · Đã ghim" : "Biểu tượng hệ thống · Đang mở");
+                                            color: app.has-custom-icon ? Theme.text-primary : Theme.text-muted;
+                                            font-size: 10px;
                                             overflow: elide;
                                         }
                                     }
+
                                     if app.has-custom-icon: Rectangle {
-                                        width: 54px;
-                                        height: 28px;
+                                        width: 66px;
+                                        height: 26px;
                                         y: (parent.height - self.height) * 0.5;
-                                        border-radius: 8px;
-                                        background: rst-ta.has-hover ? #ef444438 : #1e222e;
-                                        border-width: 1px;
-                                        border-color: #ffffff1a;
-                                        Text {
-                                            text: "Reset";
-                                            color: #fca5a5;
-                                            font-size: 11px;
-                                            font-weight: 600;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
-                                        }
-                                        rst-ta := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => { root.reset-icon(app.idx); }
-                                        }
+                                        border-radius: 13px;
+                                        background: rst-i.has-hover ? #ef444438 : #ffffff12;
+                                        Text { text: "Mặc định"; color: rst-i.has-hover ? #fecaca : Theme.text-secondary; font-size: 10px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                                        rst-i := TouchArea { mouse-cursor: pointer; clicked => { root.reset-icon(app.idx); } }
                                     }
+
                                     Rectangle {
-                                        width: 88px;
-                                        height: 28px;
+                                        width: 74px;
+                                        height: 26px;
                                         y: (parent.height - self.height) * 0.5;
-                                        border-radius: 8px;
-                                        background: chg-ta.has-hover ? #282d3b : #1e222e;
-                                        border-width: 1px;
-                                        border-color: #ffffff20;
-                                        Text {
-                                            text: "Change Icon";
-                                            color: #e2e8f0;
-                                            font-size: 11px;
-                                            font-weight: 600;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
-                                        }
-                                        chg-ta := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => { root.change-icon(app.idx); }
-                                        }
+                                        border-radius: 13px;
+                                        background: chg-i.has-hover ? #ffffff24 : #ffffff14;
+                                        Text { text: "Đổi icon"; color: Theme.text-primary; font-size: 10px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                        chg-i := TouchArea { mouse-cursor: pointer; clicked => { root.change-icon(app.idx); } }
                                     }
                                 }
                             }
                         }
                     }
 
-                    // ─── TAB 3: APP RULES & FULLSCREEN ───
-
-                    if root.active-tab == 3: VerticalLayout {
+                    // ═══════════════════════════════════════════════════════════
+                    // TAB 3: QUẢN LÝ MODULE (01–09) (matches win_f8)
+                    // ═══════════════════════════════════════════════════════════
+                    if root.search-query == "" && root.active-tab == 3: Flickable {
                         vertical-stretch: 1;
-                        spacing: 12px;
-                        // Fullscreen auto-behavior
-                        VerticalLayout {
-                            spacing: 6px;
-                            HorizontalLayout {
+                        content-height: tab3-body.preferred-height;
+
+                        tab3-body := VerticalLayout {
+                            width: parent.width;
+                            spacing: 7px;
+                            alignment: start;
+
+                            Text {
+                                text: "DANH SÁCH MODULE TRÊN DYNAMIC ISLAND";
+                                color: Theme.text-muted;
+                                font-size: 10px;
+                                font-weight: 600;
+                            }
+
+                            ModuleListRow { icon: Icons.music; title: "01 · Media"; subtitle: "Điều khiển Spotify, YouTube & Visualizer sóng nhạc"; slot-label: "Tab #1"; enabled: root.mod-0-on; toggle-enabled => { root.toggle-module(0); } open-module => { root.open-module-tab(1); } }
+                            ModuleListRow { icon: Icons.cpu; title: "02 · Hệ thống"; subtitle: "CPU, GPU, RAM, Disk, xung nhịp & điện năng (W)"; slot-label: "Tab #2"; enabled: root.mod-1-on; toggle-enabled => { root.toggle-module(1); } open-module => { root.open-module-tab(0); } }
+                            ModuleListRow { icon: Icons.qr-code; title: "03 · Gửi File (QR) & Remote PC"; subtitle: "Truyền file 2 chiều LAN & điều khiển PC từ Mobile Web"; slot-label: "Tab #3"; enabled: root.mod-2-on; toggle-enabled => { root.toggle-module(2); } open-module => { root.open-module-tab(4); } }
+                            ModuleListRow { icon: Icons.pointer-click; title: "04 · Auto Click"; subtitle: "Click tự động theo CPS, tọa độ & phím tắt " + root.autoclick-hotkey-label; slot-label: "Tab #4"; enabled: root.mod-3-on; toggle-enabled => { root.toggle-module(3); } open-module => { root.open-module-tab(2); } }
+                            ModuleListRow { icon: Icons.scan-text; title: "05 · Scan & Dịch Màn Hình"; subtitle: "Quét vùng Alt + T, OCR và đè chữ dịch trực tiếp"; slot-label: "Tab #5"; enabled: root.mod-4-on; toggle-enabled => { root.toggle-module(4); } open-module => { root.open-module-tab(3); } }
+                            ModuleListRow { icon: Icons.film; title: "06 · FFmpeg"; subtitle: "Chuyển đổi định dạng, nén <25MB, tách MP3, tạo GIF"; slot-label: "Tab #6"; enabled: root.mod-5-on; toggle-enabled => { root.toggle-module(5); } open-module => { root.open-module-tab(6); } }
+                            ModuleListRow { icon: Icons.audio-lines; title: "07 · Nhận diện nhạc (Shazam)"; subtitle: "Nghe WASAPI Loopback & nhận diện tên bài hát"; slot-label: "Menu +4"; enabled: root.mod-6-on; toggle-enabled => { root.toggle-module(6); } open-module => { root.open-module-tab(7); } }
+                            ModuleListRow { icon: Icons.download; title: "08 · Quản lý Torrent"; subtitle: "Tải Magnet/.torrent, chọn tệp & theo dõi Peers"; slot-label: "Menu +4"; enabled: root.mod-7-on; toggle-enabled => { root.toggle-module(7); } open-module => { root.open-module-tab(8); } }
+                            ModuleListRow { icon: Icons.cloud; title: "09 · Telegram Cloud"; subtitle: "Lưu file & tự nén thư mục .zip lên Telegram Vault"; slot-label: "Menu +4"; enabled: root.mod-8-on; toggle-enabled => { root.toggle-module(8); } open-module => { root.open-module-tab(9); } }
+                        }
+                    }
+
+                    // ═══════════════════════════════════════════════════════════
+                    // TAB 4: PHÍM TẮT TOÀN CỤC (matches win_hc)
+                    // ═══════════════════════════════════════════════════════════
+                    if root.search-query == "" && root.active-tab == 4: Flickable {
+                        vertical-stretch: 1;
+                        content-height: tab4-body.preferred-height;
+
+                        tab4-body := VerticalLayout {
+                            width: parent.width;
+                            spacing: 7px;
+                            alignment: start;
+
+                            Text {
+                                text: "PHÍM TẮT HỆ THỐNG & CHỨC NĂNG";
+                                color: Theme.text-muted;
+                                font-size: 10px;
+                                font-weight: 600;
+                            }
+
+                            HotkeyRowCard {
+                                title: "Tìm kiếm nhanh từ Dock (Spotlight)";
+                                subtitle: "Mở popup tìm kiếm ứng dụng, tệp, thư mục & lệnh nhanh (720px)";
+                                key-label: "Alt + Space";
+                            }
+
+                            HotkeyRowCard {
+                                title: "Auto Click (Bật / Dừng khẩn cấp)";
+                                subtitle: "Nhấn vào dòng này để đổi tổ hợp phím kích hoạt Auto Click (F6 / F7 / F8)";
+                                key-label: root.autoclick-hotkey-label;
+                                interactive: true;
+                                clicked => { root.cycle-autoclick-hotkey(); }
+                            }
+
+                            HotkeyRowCard {
+                                title: "Scan & Dịch màn hình (OCR)";
+                                subtitle: "Quét vùng chọn và đè chữ dịch trực tiếp lên văn bản gốc";
+                                key-label: "Alt + T";
+                            }
+
+                            HotkeyRowCard {
+                                title: "Chụp vùng màn hình vào Clipboard";
+                                subtitle: "Chọn nhanh một vùng màn hình và sao chép ảnh tức thì";
+                                key-label: "Win + Shift + S";
+                            }
+
+                            HotkeyRowCard {
+                                title: "Quay video vùng màn hình (FFmpeg)";
+                                subtitle: "Bắt đầu hoặc dừng quay vùng màn hình trực tiếp trên Dynamic Island";
+                                key-label: "Win + Shift + R";
+                            }
+
+                            HotkeyRowCard {
+                                title: "Ghim / Thu gọn & Đổi hình dáng Island";
+                                subtitle: "Nhấn Space để ghim, phím 1–8 để đổi dáng, phím H mở Cài đặt, Esc đóng";
+                                key-label: "Space · 1–8 · Esc";
+                            }
+                        }
+                    }
+
+                    // ═══════════════════════════════════════════════════════════
+                    // TAB 5: LƯU TRỮ, TÀI KHOẢN & CẬP NHẬT (matches win_jc)
+                    // ═══════════════════════════════════════════════════════════
+                    if root.search-query == "" && root.active-tab == 5: Flickable {
+                        vertical-stretch: 1;
+                        content-height: tab5-body.preferred-height;
+
+                        tab5-body := VerticalLayout {
+                            width: parent.width;
+                            spacing: 14px;
+                            alignment: start;
+
+                            // Group 1: ĐƯỜNG DẪN LƯU TRỮ MẶC ĐỊNH (grp_iq)
+                            VerticalLayout {
+                                spacing: 7px;
+
                                 Text {
-                                    text: "DYI IN FULL SCREEN";
-                                    color: Theme.text-dim;
-                                    font-size: 10px;
-                                    font-weight: 700;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
-                                }
-                                if root.active-fg-text != "": Text {
-                                    text: root.active-fg-text;
-                                    color: #94a3b8;
+                                    text: "ĐƯỜNG DẪN LƯU TRỮ MẶC ĐỊNH";
+                                    color: Theme.text-muted;
                                     font-size: 10px;
                                     font-weight: 600;
-                                    vertical-alignment: center;
+                                }
+
+                                SettingRowCard {
+                                    title: "Thư mục tải QR Share & Torrent";
+                                    subtitle: "Nơi lưu mặc định các tệp nhận qua LAN và gói tải Torrent (nhấn để mở)";
+                                    pill-text: root.downloads-dir-text;
+                                    clicked => { root.open-downloads-dir(); }
+                                }
+
+                                SettingRowCard {
+                                    title: "Thư mục cấu hình & dữ liệu ứng dụng";
+                                    subtitle: "Nơi lưu dyi_config.ini, danh sách ứng dụng ghim và bộ nhớ đệm (nhấn để mở)";
+                                    pill-text: root.data-dir-text;
+                                    clicked => { root.open-data-dir(); }
+                                }
+
+                                SettingRowCard {
+                                    title: "Thư mục xuất FFmpeg";
+                                    subtitle: "Vị trí lưu video/audio sau khi chuyển đổi hoặc nén dung lượng";
+                                    pill-text: "Cùng thư mục gốc";
+                                    interactive: false;
                                 }
                             }
-                            HorizontalLayout {
-                                spacing: 6px;
-                                SettingPillButton { label: "Off"; active: root.fullscreen-mode == 0; horizontal-stretch: 1; clicked => { root.select-fullscreen-mode(0); } }
-                                SettingPillButton { label: "Dim DYI"; active: root.fullscreen-mode == 1; horizontal-stretch: 1; clicked => { root.select-fullscreen-mode(1); } }
-                                SettingPillButton { label: "Stealth DYI"; active: root.fullscreen-mode == 2; horizontal-stretch: 1; clicked => { root.select-fullscreen-mode(2); } }
-                                SettingPillButton { label: "Hide DYI"; active: root.fullscreen-mode == 3; horizontal-stretch: 1; clicked => { root.select-fullscreen-mode(3); } }
-                            }
-                            SettingSlider {
-                                title: "Dim Mode Opacity (Click-through & Hover Locked)";
-                                value-text: round(root.dim-opacity * 100.0) + "%";
-                                min-val: 0.20;
-                                max-val: 0.95;
-                                value <=> root.dim-opacity;
-                                changed(v) => { root.update-dim-opacity(v); }
-                            }
-                        }
-                        Rectangle { height: 1px; background: #ffffff10; }
-                        // Per-app rules list
-                        Text {
-                            text: "DYI APP RULES (CLICK ACTION TO CYCLE)";
-                            color: Theme.text-dim;
-                            font-size: 10px;
-                            font-weight: 700;
-                        }
-                        if root.app-rules.length == 0: Rectangle {
-                            vertical-stretch: 1;
-                            border-radius: 12px;
-                            background: Theme.card-bg;
-                            border-width: 1px;
-                            border-color: Theme.card-border;
+
+                            // Group 2: TÀI KHOẢN & SAO LƯU (grp_ja)
                             VerticalLayout {
-                                alignment: center;
-                                spacing: 4px;
+                                spacing: 7px;
+
                                 Text {
-                                    text: "No per-app rules yet";
-                                    color: #cbd5e1;
-                                    font-size: 13px;
-                                    font-weight: 650;
-                                    horizontal-alignment: center;
+                                    text: "TÀI KHOẢN & SAO LƯU";
+                                    color: Theme.text-muted;
+                                    font-size: 10px;
+                                    font-weight: 600;
                                 }
-                                Text {
-                                    text: "Click \"+ Add Rule\" to pick any .exe (e.g. Valorant, Chrome, Photoshop)";
-                                    color: Theme.text-dim;
-                                    font-size: 11px;
-                                    horizontal-alignment: center;
+
+                                SettingRowCard {
+                                    title: "Telegram Cloud (Bot / Vault)";
+                                    subtitle: root.tg-account-text;
+                                    pill-text: root.tg-connected ? "Đã kết nối" : "Cấu hình ›";
+                                    pill-active: root.tg-connected;
+                                    clicked => { root.open-telegram-cloud(); }
+                                }
+
+                                SettingRowCard {
+                                    title: "Sao lưu cấu hình (Backup JSON)";
+                                    subtitle: "Xuất toàn bộ cài đặt Dynamic Island, Thanh Dock & phím tắt sang .json";
+                                    pill-text: root.backup-status-text;
+                                    clicked => { root.export-backup-json(); }
+                                }
+
+                                SettingRowCard {
+                                    title: "Phiên bản ứng dụng";
+                                    subtitle: "GlassIsland Desktop · Rust + Slint Engine";
+                                    pill-text: root.update-status-text;
+                                    clicked => { root.check-updates(); }
                                 }
                             }
-                        }
-                        if root.app-rules.length > 0: Flickable {
-                            vertical-stretch: 1;
-                            content-height: max(self.height, root.app-rules.length * 52px);
-                            VerticalLayout {
-                                width: parent.width;
-                                spacing: 6px;
-                                for rule in root.app-rules: Rectangle {
-                                    height: 46px;
-                                    border-radius: 11px;
-                                    background: Theme.card-bg-alt;
-                                    border-width: 1px;
-                                    border-color: Theme.card-border-subtle;
-                                    HorizontalLayout {
-                                        padding-left: 12px;
-                                        padding-right: 10px;
-                                        spacing: 10px;
-                                        VerticalLayout {
-                                            horizontal-stretch: 1;
-                                            alignment: center;
-                                            spacing: 1px;
-                                            Text {
-                                                text: rule.app-name;
-                                                color: #f8fafc;
-                                                font-size: 13px;
-                                                font-weight: 600;
-                                                overflow: elide;
-                                            }
-                                            Text {
-                                                text: rule.process-name;
-                                                color: Theme.text-dim;
-                                                font-size: 10.5px;
-                                                overflow: elide;
-                                            }
-                                        }
-                                        // Action cycle pill
-                                        Rectangle {
-                                            width: 100px;
-                                            height: 28px;
-                                            y: (parent.height - self.height) * 0.5;
-                                            border-radius: 8px;
-                                            background: rule.action-kind == 0
-                                                ? #60a5fa28
-                                                : (rule.action-kind == 1
-                                                    ? #f59e0b2c
-                                                    : (rule.action-kind == 2 ? #10b9812c : #ef44442c));
-                                            border-width: 1px;
-                                            border-color: rule.action-kind == 0
-                                                ? #60a5fa66
-                                                : (rule.action-kind == 1
-                                                    ? #f59e0b66
-                                                    : (rule.action-kind == 2 ? #10b98166 : (rule.action-kind == 4 ? #a855f766 : #ef444466)));
-                                            Text {
-                                                text: rule.action-label;
-                                                color: rule.action-kind == 0
-                                                    ? #93c5fd
-                                                    : (rule.action-kind == 1
-                                                        ? #fcd34d
-                                                        : (rule.action-kind == 2 ? #6ee7b7 : (rule.action-kind == 4 ? #d8b4fe : #fca5a5)));
-                                                font-size: 11px;
-                                                font-weight: 650;
-                                                horizontal-alignment: center;
-                                                vertical-alignment: center;
-                                            }
-                                            cyc-ta := TouchArea {
-                                                mouse-cursor: pointer;
-                                                clicked => { root.cycle-app-rule(rule.idx); }
-                                            }
-                                        }
-                                        // Remove button
-                                        Rectangle {
-                                            width: 28px;
-                                            height: 28px;
-                                            y: (parent.height - self.height) * 0.5;
-                                            border-radius: 8px;
-                                            background: del-ta.has-hover ? #ef444444 : Theme.btn-bg;
-                                            border-width: 1px;
-                                            border-color: Theme.btn-border;
-                                            Image { source: Icons.close; colorize: del-ta.has-hover ? #fecaca : Theme.text-secondary; width: 14px; height: 14px; image-fit: contain; }
-                                            del-ta := TouchArea {
-                                                mouse-cursor: pointer;
-                                                clicked => { root.remove-app-rule(rule.idx); }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // ─── TAB 4: APPEARANCE & LIQUID GLASS THEME ───
-
-                    if root.active-tab == 4: VerticalLayout {
-                        vertical-stretch: 1;
-                        spacing: 12px;
-
-                        // Section 1: Theme Cards
-                        VerticalLayout {
-                            spacing: 7px;
-                            Text {
-                                text: "SURFACE THEME";
-                                color: Theme.text-dim;
-                                font-size: 10px;
-                                font-weight: 700;
-                            }
-                            HorizontalLayout {
-                                spacing: 10px;
-
-                                // Card 0: Obsidian Dark
-                                Rectangle {
-                                    horizontal-stretch: 1;
-                                    height: 96px;
-                                    border-radius: 13px;
-                                    background: root.active-theme == 0
-                                        ? (Theme.is-glass ? #3b82f628 : #151b2b)
-                                        : (t0-ta.has-hover ? Theme.btn-hover : Theme.card-bg);
-                                    border-width: root.active-theme == 0 ? 1.5px : 1px;
-                                    border-color: root.active-theme == 0 ? #60a5fa : Theme.card-border;
-                                    clip: true;
-                                    VerticalLayout {
-                                        padding: 10px;
-                                        spacing: 6px;
-
-                                        // Mini preview bar
-                                        Rectangle {
-                                            height: 30px;
-                                            border-radius: 15px;
-                                            background: #090a0d;
-                                            border-width: 1px;
-                                            border-color: #ffffff28;
-                                            HorizontalLayout {
-                                                padding-left: 12px;
-                                                padding-right: 12px;
-                                                alignment: space-between;
-                                                Rectangle { width: 22px; height: 6px; y: 12px; border-radius: 3px; background: #ffffffcc; }
-                                                Rectangle { width: 34px; height: 6px; y: 12px; border-radius: 3px; background: #64748b88; }
-                                            }
-                                        }
-                                        VerticalLayout {
-                                            spacing: 1px;
-                                            Text {
-                                                text: "Obsidian Dark";
-                                                color: Theme.text-primary;
-                                                font-size: 12.5px;
-                                                font-weight: 700;
-                                            }
-                                            Text {
-                                                text: "Pure OLED black · Minimal power";
-                                                color: Theme.text-muted;
-                                                font-size: 10px;
-                                                overflow: elide;
-                                            }
-                                        }
-                                    }
-                                    t0-ta := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.select-theme(0); }
-                                    }
-                                }
-
-                                // Card 1: Liquid Glass
-                                Rectangle {
-                                    horizontal-stretch: 1;
-                                    height: 96px;
-                                    border-radius: 13px;
-                                    background: root.active-theme == 1
-                                        ? #38bdf82e
-                                        : (t1-ta.has-hover ? Theme.btn-hover : Theme.card-bg);
-                                    border-width: root.active-theme == 1 ? 1.5px : 1px;
-                                    border-color: root.active-theme == 1 ? #7dd3fc : Theme.card-border;
-                                    clip: true;
-                                    VerticalLayout {
-                                        padding: 10px;
-                                        spacing: 6px;
-
-                                        // Mini Liquid Glass crystal preview bar
-                                        Rectangle {
-                                            height: 30px;
-                                            border-radius: 15px;
-                                            background: @linear-gradient(155deg, #e0f2fe78 0%, #38bdf838 45%, #818cf838 78%, #ffffff66 100%);
-                                            border-width: 1.5px;
-                                            border-color: #ffffffaa;
-                                            HorizontalLayout {
-                                                padding-left: 12px;
-                                                padding-right: 12px;
-                                                alignment: space-between;
-                                                Rectangle { width: 24px; height: 6px; y: 12px; border-radius: 3px; background: #ffffff; }
-                                                Rectangle { width: 34px; height: 6px; y: 12px; border-radius: 3px; background: #e0f2fecc; }
-                                            }
-                                        }
-                                        VerticalLayout {
-                                            spacing: 1px;
-                                            IconLabel { icon: Icons.spark; text: "Liquid Glass"; tint: Theme.text-primary; font-size: 12.5px; font-weight: 700; height: 17px; }
-                                            Text {
-                                                text: "Live refraction · 3D crystal bevel";
-                                                color: Theme.text-muted;
-                                                font-size: 10px;
-                                                overflow: elide;
-                                            }
-                                        }
-                                    }
-                                    t1-ta := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.select-theme(1); }
-                                    }
-                                }
-                            }
-                        }
-                        Rectangle { height: 1px; background: Theme.divider-soft; }
-
-                        // Section 2: Liquid Glass Material Preset
-                        VerticalLayout {
-                            spacing: 6px;
-                            Text {
-                                text: "LIQUID GLASS MATERIAL";
-                                color: Theme.text-dim;
-                                font-size: 10px;
-                                font-weight: 700;
-                            }
-                            HorizontalLayout {
-                                spacing: 6px;
-                                SettingPillButton {
-                                    label: "Crystal";
-                                    active: root.active-theme == 1 && root.glass-style == 0;
-                                    active-color: #0ea5e9cc;
-                                    horizontal-stretch: 1;
-                                    clicked => { root.select-glass-style(0); }
-                                }
-                                SettingPillButton {
-                                    label: "Smoked";
-                                    active: root.active-theme == 1 && root.glass-style == 1;
-                                    active-color: #6366f1cc;
-                                    horizontal-stretch: 1;
-                                    clicked => { root.select-glass-style(1); }
-                                }
-                                SettingPillButton {
-                                    label: "Aurora";
-                                    active: root.active-theme == 1 && root.glass-style == 2;
-                                    active-color: #06b6d4cc;
-                                    horizontal-stretch: 1;
-                                    clicked => { root.select-glass-style(2); }
-                                }
-                            }
-                        }
-
-                        // Section 3: Live Optical Sliders
-                        VerticalLayout {
-                            spacing: 8px;
-                            opacity: root.active-theme == 1 ? 1.0 : 0.48;
-                            HorizontalLayout {
-                                spacing: 16px;
-                                SettingSlider {
-                                    horizontal-stretch: 1;
-                                    title: "Blur Radius";
-                                    step-size: 1.0;
-                                    value-text: round(root.glass-blur) + " px";
-                                    min-val: 4.0;
-                                    max-val: 24.0;
-                                    value <=> root.glass-blur;
-                                    changed(v) => { root.update-glass-blur(v); }
-                                }
-                                SettingSlider {
-                                    horizontal-stretch: 1;
-                                    title: "Refraction";
-                                    value-text: round(root.glass-refraction * 100.0) + "%";
-                                    min-val: 0.0;
-                                    max-val: 1.0;
-                                    value <=> root.glass-refraction;
-                                    changed(v) => { root.update-glass-refraction(v); }
-                                }
-                            }
-                            HorizontalLayout {
-                                spacing: 16px;
-                                SettingSlider {
-                                    horizontal-stretch: 1;
-                                    title: "Glass Frost";
-                                    value-text: round(root.glass-frost * 100.0) + "%";
-                                    min-val: 0.0;
-                                    max-val: 1.0;
-                                    value <=> root.glass-frost;
-                                    changed(v) => { root.update-glass-frost(v); }
-                                }
-                                SettingSlider {
-                                    horizontal-stretch: 1;
-                                    title: "Rim Specular";
-                                    value-text: round(root.glass-specular * 100.0) + "%";
-                                    min-val: 0.0;
-                                    max-val: 1.0;
-                                    value <=> root.glass-specular;
-                                    changed(v) => { root.update-glass-specular(v); }
-                                }
-                            }
-                        }
-                        Rectangle { vertical-stretch: 1; }
-                        Text {
-                            text: root.active-theme == 1
-                                ? (root.live-glass-active
-                                    ? "Live desktop refraction active across Dynamic Island, Dock, Spotlight & popups"
-                                    : "Liquid Glass active · Applies across Dynamic Island, Dock, Spotlight & popups")
-                                : "Select Liquid Glass for real-time optical refraction, frosted blur & 3D crystal rims";
-                            color: root.active-theme == 1 ? #7dd3fc : Theme.text-dim;
-                            font-size: 10.5px;
                         }
                     }
                 }

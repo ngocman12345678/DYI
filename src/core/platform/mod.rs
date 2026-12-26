@@ -70,8 +70,9 @@ pub use snip::{
 pub use taskbar::{
     close_window_native, end_task_native, focus_window_native, get_foreground_app_info,
     get_icon_for_exe_native, launch_exe_native, list_native_taskbar_windows,
-    load_custom_icon_image, open_file_location_native, pick_any_file_dialog, pick_exe_file_dialog,
-    pick_folder_dialog, pick_image_file_dialog, pick_torrent_file_dialog,
+    load_custom_icon_image, open_file_default_native, open_file_location_native,
+    pick_any_file_dialog, pick_exe_file_dialog, pick_folder_dialog, pick_image_file_dialog,
+    pick_media_files_dialog, pick_torrent_file_dialog,
     toggle_or_focus_window_native, toggle_window_topmost_native,
 };
 #[cfg(target_os = "windows")]
@@ -84,10 +85,11 @@ pub use taskbar_guard::{
 pub use windows::{
     overlay_has_focus, cursor_at_bottom_edge,
     dismissed_settings_on_press, dismissed_spotlight_on_press, dismissed_devices_on_press,
-    confirm_power_action, open_quick_settings, open_system_tray, get_cursor_logical_pos_for, get_cursor_screen_x, get_process_memory_mb, init_platform,
-    is_live_glass_capture_active, is_window_visible_for, set_autoclick_hotkey_callback,
+    confirm_power_action, lock_workstation_native, sleep_pc_native, open_quick_settings, open_system_tray, get_cursor_logical_pos_for, get_cursor_screen_x, get_process_memory_mb, init_platform,
+    is_live_glass_capture_active, is_left_mouse_down, is_window_visible_for, set_autoclick_hotkey_callback,
     set_autoclick_hotkey_vk, set_drop_files_callback, set_glass_shape_for, set_high_freq_mode,
     set_liquid_glass_config, set_next_window_spec, set_ocr_hotkey_callback,
+    set_shazam_hotkey_callback,
     set_record_region_hotkey_callback, set_screenshot_hotkey_callback,
     set_spotlight_hotkey_callback, set_dock_win_only_lock, set_dock_win_revealed,
     set_dock_win_toggle_callback, set_dock_win_dismiss_callback,
@@ -104,11 +106,12 @@ pub use macos::{
     get_cursor_screen_x, get_foreground_app_info, get_icon_for_exe_native, get_process_memory_mb,
     init_platform, is_fixed_drive, is_live_glass_capture_active, is_window_visible_for,
     launch_exe_native, list_native_taskbar_windows, load_custom_icon_image,
-    open_file_location_native, pick_any_file_dialog, pick_exe_file_dialog, pick_folder_dialog,
-    pick_image_file_dialog, pick_torrent_file_dialog, restore_taskbar_if_hidden,
+    open_file_default_native, open_file_location_native, pick_any_file_dialog, pick_exe_file_dialog,
+    pick_folder_dialog, pick_image_file_dialog, pick_media_files_dialog, pick_torrent_file_dialog, restore_taskbar_if_hidden,
     select_screen_region_native, set_autoclick_hotkey_callback, set_autoclick_hotkey_vk,
     set_drop_files_callback, set_glass_shape_for, set_high_freq_mode, set_liquid_glass_config,
     set_native_taskbar_visible, set_next_window_spec, set_ocr_hotkey_callback,
+    set_shazam_hotkey_callback,
     set_record_region_hotkey_callback, set_screenshot_hotkey_callback,
     set_spotlight_hotkey_callback, set_window_click_through_for, set_window_pos_and_visible_for,
     set_window_top_offset_x_for, set_window_visible_for, toggle_or_focus_window_native,
@@ -146,9 +149,13 @@ mod fallback {
     pub fn set_autoclick_hotkey_vk(_vk: u16) {}
     pub fn set_window_click_through_for(_window_idx: usize, _enabled: bool) {}
     pub fn set_ocr_hotkey_callback(_cb: Box<dyn Fn()>) {}
+    pub fn set_shazam_hotkey_callback(_cb: Box<dyn Fn()>) {}
     pub fn set_screenshot_hotkey_callback(_cb: Box<dyn Fn()>) {}
     pub fn set_record_region_hotkey_callback(_cb: Box<dyn Fn()>) {}
     pub fn set_drop_files_callback(_cb: Box<dyn Fn(Vec<String>)>) {}
+    pub fn is_left_mouse_down() -> bool {
+        false
+    }
     pub fn select_screen_region_native() -> Option<(i32, i32, i32, i32)> {
         None
     }
@@ -170,6 +177,10 @@ mod fallback {
     pub fn pick_any_file_dialog() -> Option<String> {
         None
     }
+    pub fn pick_media_files_dialog() -> Vec<String> {
+        Vec::new()
+    }
+    pub fn open_file_default_native(_file_path: &str) {}
     pub fn pick_torrent_file_dialog() -> Option<String> {
         None
     }
@@ -201,11 +212,13 @@ pub use fallback::{
     assign_child_to_job, available_disk_space_bytes, capture_region_to_clipboard_native,
     close_window_native, focus_window_native, get_cursor_logical_pos_for, get_cursor_screen_x,
     get_foreground_app_info, get_process_memory_mb, init_platform, is_fixed_drive,
-    is_live_glass_capture_active, list_native_taskbar_windows, pick_any_file_dialog,
-    pick_folder_dialog, pick_torrent_file_dialog, restore_taskbar_if_hidden,
+    is_live_glass_capture_active, is_left_mouse_down, list_native_taskbar_windows,
+    open_file_default_native, pick_any_file_dialog, pick_folder_dialog, pick_media_files_dialog,
+    pick_torrent_file_dialog, restore_taskbar_if_hidden,
     select_screen_region_native, set_autoclick_hotkey_callback, set_autoclick_hotkey_vk,
     set_drop_files_callback, set_glass_shape_for, set_high_freq_mode, set_liquid_glass_config,
     set_native_taskbar_visible, set_next_window_spec, set_ocr_hotkey_callback,
+    set_shazam_hotkey_callback,
     set_record_region_hotkey_callback, set_screenshot_hotkey_callback,
     set_window_click_through_for, set_window_top_offset_x_for, set_window_visible_for,
     toggle_or_focus_window_native, update_click_through, RecordingBorderHandle,

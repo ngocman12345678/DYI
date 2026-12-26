@@ -11,6 +11,8 @@ pub enum MediaCommand {
     Next,
     Previous,
     SeekRatio(f32),
+    SetVolume(f32),
+    ToggleMute,
     Shutdown,
 }
 
@@ -26,10 +28,13 @@ pub struct MediaSnapshot {
     pub has_session: bool,
     pub skip: SkipState,
     pub is_playing: bool,
+    pub source_app: String,
     pub title: String,
     pub artist: String,
     pub position_sec: f32,
     pub duration_sec: f32,
+    pub volume_pct: i32,
+    pub volume_muted: bool,
     pub accent_rgb: (u8, u8, u8),
     pub cover_version: u64,
     pub cover_rgba: Option<Arc<(u32, u32, Vec<u8>)>>,
@@ -41,11 +46,14 @@ impl Default for MediaSnapshot {
             has_session: false,
             skip: SkipState::default(),
             is_playing: false,
+            source_app: String::new(),
             title: String::new(),
             artist: String::new(),
             position_sec: 0.0,
             duration_sec: 0.0,
-            accent_rgb: (226, 232, 240), // Crisp Apple silver-white default
+            volume_pct: 50,
+            volume_muted: false,
+            accent_rgb: (255, 255, 255),
             cover_version: 0,
             cover_rgba: None,
         }
@@ -102,6 +110,60 @@ pub fn format_mm_ss(sec: f32) -> String {
     let m = total / 60;
     let s = total % 60;
     format!("{}:{:02}", m, s)
+}
+
+fn format_source_app(aumid: &str) -> String {
+    let lower = aumid.to_ascii_lowercase();
+    if lower.contains("spotify") {
+        return "SPOTIFY".to_string();
+    }
+    if lower.contains("chrome") {
+        return "CHROME".to_string();
+    }
+    if lower.contains("msedge") || lower.contains("edge") {
+        return "EDGE".to_string();
+    }
+    if lower.contains("firefox") {
+        return "FIREFOX".to_string();
+    }
+    if lower.contains("brave") {
+        return "BRAVE".to_string();
+    }
+    if lower.contains("opera") {
+        return "OPERA".to_string();
+    }
+    if lower.contains("applemusic") {
+        return "APPLE MUSIC".to_string();
+    }
+    if lower.contains("zunemusic") || lower.contains("mediaplayer") {
+        return "MEDIA PLAYER".to_string();
+    }
+    if lower.contains("vlc") {
+        return "VLC".to_string();
+    }
+    if lower.contains("foobar") {
+        return "FOOBAR2000".to_string();
+    }
+    if lower.contains("youtube") {
+        return "YOUTUBE".to_string();
+    }
+    let trimmed = aumid
+        .rsplit(['\\', '/', '!'])
+        .next()
+        .unwrap_or(aumid)
+        .split('_')
+        .next()
+        .unwrap_or(aumid);
+    let stem = trimmed
+        .strip_suffix(".exe")
+        .or_else(|| trimmed.strip_suffix(".EXE"))
+        .unwrap_or(trimmed)
+        .trim();
+    if stem.is_empty() {
+        String::new()
+    } else {
+        stem.chars().take(16).collect::<String>().to_ascii_uppercase()
+    }
 }
 
 /// Extract a pleasant vibrant dominant color from an RGBA8 thumbnail,
@@ -238,10 +300,31 @@ fn run_media_loop(
 
             let mut failed_until = None;
             let mut queued = None;
+            let mut vol_poll_counter: u32 = 0;
+            let init_audio = crate::features::devices::module::audio::query_audio_snapshot();
+            let mut cached_vol_pct = init_audio.volume_pct;
+            let mut cached_vol_muted = init_audio.volume_muted;
+
             'media_loop: loop {
                 while let Some(cmd) = queued.take().or_else(|| rx.try_recv().ok()) {
-                    if matches!(cmd, MediaCommand::Shutdown) {
-                        break 'media_loop;
+                    match cmd {
+                        MediaCommand::Shutdown => break 'media_loop,
+                        MediaCommand::SetVolume(ratio) => {
+                            if let Ok(pct) = crate::features::devices::module::audio::set_master_volume(ratio) {
+                                cached_vol_pct = pct;
+                                if pct > 0 {
+                                    cached_vol_muted = false;
+                                }
+                            }
+                            continue;
+                        }
+                        MediaCommand::ToggleMute => {
+                            if let Ok(muted) = crate::features::devices::module::audio::toggle_master_mute() {
+                                cached_vol_muted = muted;
+                            }
+                            continue;
+                        }
+                        _ => {}
                     }
                     if let Ok(session) = manager.GetCurrentSession() {
                         match cmd {
@@ -275,9 +358,18 @@ fn run_media_loop(
                                     }
                                 }
                             }
-                            MediaCommand::Shutdown => break 'media_loop,
+                            MediaCommand::SetVolume(_)
+                            | MediaCommand::ToggleMute
+                            | MediaCommand::Shutdown => {}
                         }
                     }
+                }
+
+                vol_poll_counter = vol_poll_counter.wrapping_add(1);
+                if vol_poll_counter % 4 == 0 {
+                    let a = crate::features::devices::module::audio::query_audio_snapshot();
+                    cached_vol_pct = a.volume_pct;
+                    cached_vol_muted = a.volume_muted;
                 }
 
                 // Poll current SMTC session
@@ -298,6 +390,11 @@ fn run_media_loop(
                             Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
                         );
 
+                        let source_app = session
+                            .SourceAppUserModelId()
+                            .map(|s| format_source_app(&s.to_string_lossy()))
+                            .unwrap_or_default();
+
                         let (title, artist, thumb_ref) = session
                             .TryGetMediaPropertiesAsync()
                             .ok()
@@ -311,8 +408,19 @@ fn run_media_loop(
                                     .Artist()
                                     .map(|s| s.to_string_lossy())
                                     .unwrap_or_default();
+                                let album = props
+                                    .AlbumTitle()
+                                    .map(|s| s.to_string_lossy())
+                                    .unwrap_or_default();
+                                let subtitle = if !a.is_empty() && !album.is_empty() && album != t {
+                                    format!("{} — {}", a, album)
+                                } else if !a.is_empty() {
+                                    a
+                                } else {
+                                    album
+                                };
                                 let th = props.Thumbnail().ok();
-                                (t, a, th)
+                                (t, subtitle, th)
                             })
                             .unwrap_or_default();
 
@@ -361,10 +469,13 @@ fn run_media_loop(
                             has_session,
                             skip,
                             is_playing,
+                            source_app,
                             title,
                             artist,
                             position_sec,
                             duration_sec,
+                            volume_pct: cached_vol_pct,
+                            volume_muted: cached_vol_muted,
                             accent_rgb: cached_accent,
                             cover_version,
                             cover_rgba: cached_cover.clone(),
@@ -374,10 +485,12 @@ fn run_media_loop(
                         if !last_track_key.is_empty() {
                             last_track_key.clear();
                             cached_cover = None;
-                            cached_accent = (226, 232, 240);
+                            cached_accent = (255, 255, 255);
                             cover_version = cover_version.wrapping_add(1);
                         }
                         MediaSnapshot {
+                            volume_pct: cached_vol_pct,
+                            volume_muted: cached_vol_muted,
                             cover_version,
                             ..MediaSnapshot::default()
                         }
@@ -390,10 +503,13 @@ fn run_media_loop(
                     if guard.has_session != snapshot.has_session
                         || guard.is_playing != snapshot.is_playing
                         || guard.skip != snapshot.skip
+                        || guard.source_app != snapshot.source_app
                         || guard.title != snapshot.title
                         || guard.artist != snapshot.artist
                         || (guard.position_sec as i32) != (snapshot.position_sec as i32)
                         || (guard.duration_sec as i32) != (snapshot.duration_sec as i32)
+                        || guard.volume_pct != snapshot.volume_pct
+                        || guard.volume_muted != snapshot.volume_muted
                         || guard.cover_version != snapshot.cover_version
                     {
                         *guard = snapshot;

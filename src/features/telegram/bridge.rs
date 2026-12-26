@@ -65,6 +65,46 @@ impl TelegramBridge {
         }
         {
             let c = ctrl.clone();
+            let cf = current_folder.clone();
+            s.on_upload_folder_zip(move || {
+                if let Some(dir) = platform::pick_folder_dialog() {
+                    let folder_target = cf.borrow().clone();
+                    let dir_path = std::path::PathBuf::from(&dir);
+                    let folder_name = dir_path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("folder")
+                        .to_string();
+                    let parent_dir = dir_path
+                        .parent()
+                        .map(|p| p.to_path_buf())
+                        .unwrap_or_else(|| std::path::PathBuf::from("."));
+                    let zip_path = std::env::temp_dir().join(format!("{}.zip", folder_name));
+                    let _ = std::fs::remove_file(&zip_path);
+                    let mut cmd = std::process::Command::new("tar.exe");
+                    cmd.args(["-a", "-c", "-f"])
+                        .arg(&zip_path)
+                        .arg("-C")
+                        .arg(&parent_dir)
+                        .arg(&folder_name);
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::process::CommandExt;
+                        cmd.creation_flags(0x0800_0000);
+                    }
+                    if let Ok(status) = cmd.status() {
+                        if status.success() && zip_path.is_file() {
+                            c.send(TgCommand::UploadFiles {
+                                paths: vec![zip_path.to_string_lossy().to_string()],
+                                folder: folder_target,
+                            });
+                        }
+                    }
+                }
+            });
+        }
+        {
+            let c = ctrl.clone();
             let sel = selected_idx.clone();
             s.on_download_selected(move || {
                 let snap = c.snapshot();
@@ -323,6 +363,7 @@ impl TelegramBridge {
         st.set_progress(snap.progress);
         st.set_status(snap.status.clone().into());
         st.set_bot_label(snap.bot_username.clone().into());
+        st.set_chat_label(snap.chat_label.clone().into());
         st.set_file_count(snap.files.len() as i32);
         st.set_total_size_text(format_bytes(snap.total_bytes).into());
         st.set_active_file_name(snap.active_file_name.clone().into());

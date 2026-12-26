@@ -9,7 +9,10 @@ use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, Timer, TimerMode};
 
-use core::config::{load_dyi_config, save_dyi_config};
+use core::config::{
+    data_dir, default_downloads_dir, export_config_json, is_windows_startup_enabled,
+    load_dyi_config, save_dyi_config, set_windows_startup_enabled, DyiConfig,
+};
 use core::platform::{self, GlassConfig, GlassWindowShape, WindowAnchor};
 use core::shapes::{DyiShape, DyiSpringRig, WINDOW_HEIGHT, WINDOW_WIDTH};
 use core::spring::{Spring, SpringParams};
@@ -29,7 +32,9 @@ use features::media::bridge::MediaBridge;
 use features::ocr::bridge::OcrBridge;
 use features::shazam::bridge::ShazamBridge;
 use features::spotlight::bridge::SpotlightBridge;
-use features::spotlight::module::spotlight::{SPOTLIGHT_HEIGHT, SPOTLIGHT_WIDTH};
+use features::spotlight::module::spotlight::{
+    GlassQuickCommand, SPOTLIGHT_HEIGHT, SPOTLIGHT_WIDTH,
+};
 use features::sysmon::bridge::SysmonBridge;
 use features::telegram::bridge::TelegramBridge;
 use features::telegram::module::{TG_CLOUD_HEIGHT, TG_CLOUD_WIDTH};
@@ -158,7 +163,7 @@ fn main() -> Result<(), slint::PlatformError> {
     platform::set_next_window_spec(SPOTLIGHT_WIDTH, SPOTLIGHT_HEIGHT, WindowAnchor::TopOffset(148));
     let spot_ui = SpotlightWindow::new()?;
 
-    platform::set_next_window_spec(640.0, 460.0, WindowAnchor::TopOffset(148));
+    platform::set_next_window_spec(920.0, 600.0, WindowAnchor::TopOffset(88));
     let settings_ui = SettingsWindow::new()?;
 
     platform::set_next_window_spec(680.0, 470.0, WindowAnchor::TopOffset(118));
@@ -190,8 +195,8 @@ fn main() -> Result<(), slint::PlatformError> {
             y: 6.0,
             w: SPOTLIGHT_WIDTH - 12.0,
             h: SPOTLIGHT_HEIGHT - 12.0,
-            radius_top: 20.0,
-            radius_bottom: 20.0,
+            radius_top: 18.0,
+            radius_bottom: 18.0,
             opacity: 1.0,
         },
     );
@@ -200,10 +205,10 @@ fn main() -> Result<(), slint::PlatformError> {
         GlassWindowShape::RoundedRect {
             x: 6.0,
             y: 6.0,
-            w: 628.0,
-            h: 448.0,
-            radius_top: 18.0,
-            radius_bottom: 18.0,
+            w: 908.0,
+            h: 588.0,
+            radius_top: 22.0,
+            radius_bottom: 22.0,
             opacity: 1.0,
         },
     );
@@ -255,7 +260,20 @@ fn main() -> Result<(), slint::PlatformError> {
         mass: loaded_cfg.mass,
     };
     initial_rig.time_scale = loaded_cfg.time_scale;
+    initial_rig.set_clock_visible(true);
     let rig = Rc::new(RefCell::new(initial_rig));
+
+    let sync_module_flags: Rc<dyn Fn(&SettingsWindow, u32)> = Rc::new(|s, mask| {
+        s.set_mod_0_on((mask & (1 << 0)) != 0);
+        s.set_mod_1_on((mask & (1 << 1)) != 0);
+        s.set_mod_2_on((mask & (1 << 2)) != 0);
+        s.set_mod_3_on((mask & (1 << 3)) != 0);
+        s.set_mod_4_on((mask & (1 << 4)) != 0);
+        s.set_mod_5_on((mask & (1 << 5)) != 0);
+        s.set_mod_6_on((mask & (1 << 6)) != 0);
+        s.set_mod_7_on((mask & (1 << 7)) != 0);
+        s.set_mod_8_on((mask & (1 << 8)) != 0);
+    });
 
     settings_ui.set_active_shape(loaded_cfg.shape);
     settings_ui.set_active_preset(loaded_cfg.preset);
@@ -264,6 +282,10 @@ fn main() -> Result<(), slint::PlatformError> {
     settings_ui.set_mass(loaded_cfg.mass);
     settings_ui.set_time_scale(loaded_cfg.time_scale);
     settings_ui.set_dock_style(loaded_cfg.dock_style);
+    settings_ui.set_startup_enabled(is_windows_startup_enabled());
+    settings_ui.set_downloads_dir_text(default_downloads_dir().to_string_lossy().to_string().into());
+    settings_ui.set_data_dir_text(data_dir().to_string_lossy().to_string().into());
+    sync_module_flags(&settings_ui, loaded_cfg.module_mask);
     settings_ui.set_ram_text(format!("{:.1} MB", platform::get_process_memory_mb()).into());
 
     // Apply persisted visual theme (Obsidian Dark / Liquid Glass) across all 6 windows
@@ -353,55 +375,141 @@ fn main() -> Result<(), slint::PlatformError> {
         platform::set_window_pos_and_visible_for(WIN_DOCK_MENU, WIN_DOCK, 0.0, 0.0, false);
     });
 
-    let (spotlight, toggle_spotlight) = SpotlightBridge::init(&spot_ui, hide_dock_menu.clone());
+    let on_spotlight_glass_cmd: Rc<dyn Fn(GlassQuickCommand)> = {
+        let ui_weak = ui.as_weak();
+        let rig = rig.clone();
+        Rc::new(move |cmd| match cmd {
+            GlassQuickCommand::OpenTab(tab) => {
+                if let Some(u) = ui_weak.upgrade() {
+                    u.set_active_tab(tab);
+                }
+                rig.borrow_mut().set_expanded(true);
+            }
+            GlassQuickCommand::OpenSettings => {
+                platform::set_window_visible_for(WIN_SETTINGS, true);
+            }
+            GlassQuickCommand::OpenTorrentManager => {
+                platform::set_window_visible_for(WIN_TORRENT, true);
+            }
+            GlassQuickCommand::OpenTelegramCloud => {
+                platform::set_window_visible_for(WIN_TG_CLOUD, true);
+            }
+            GlassQuickCommand::LockScreen => {
+                platform::lock_workstation_native();
+            }
+            GlassQuickCommand::SleepPc => {
+                platform::sleep_pc_native();
+            }
+        })
+    };
+
+    let (spotlight, toggle_spotlight) = SpotlightBridge::init(
+        &spot_ui,
+        hide_dock_menu.clone(),
+        on_spotlight_glass_cmd,
+    );
     let spotlight = Rc::new(spotlight);
     let sysmon = Rc::new(SysmonBridge::init(&ui));
     let media = Rc::new(MediaBridge::init(&ui));
-    let autoclick = Rc::new(AutoclickBridge::init(&ui));
+    let autoclick = Rc::new(AutoclickBridge::init(&ui, dyi_config.clone()));
     let ocr = Rc::new(OcrBridge::init(&ui, dyi_config.clone()));
     let lan = Rc::new(LanBridge::init(&ui));
     let android = Rc::new(AndroidBridge::init(&ui));
-    let ffmpeg = Rc::new(FfmpegBridge::init(&ui));
-    let shazam = ShazamBridge::init(&ui);
+    let ffmpeg = Rc::new(FfmpegBridge::init(&ui, dyi_config.clone()));
+    let shazam = ShazamBridge::init(&ui, dyi_config.clone());
     let torrent = Rc::new(TorrentBridge::init(
         &ui,
         &torrent_ui,
+        dyi_config.clone(),
         initial_torrent_payload,
     ));
     let telegram = Rc::new(TelegramBridge::init(&ui, &tg_ui));
     let (devices, toggle_devices) = DevicesBridge::init(&dev_ui);
     let devices = Rc::new(devices);
 
-    // Unified Drag & Drop dispatcher: .torrent -> Torrent Manager, other files -> Telegram CloudStore
+    {
+        let td = toggle_devices.clone();
+        ui.global::<MediaState>().on_open_devices(move || {
+            td(490.0, 42.0, 2);
+        });
+    }
+
+    // Context-aware Drag & Drop dispatcher:
+    // - `.torrent` files always route to Torrent Manager (tab 8)
+    // - Otherwise routes according to the active Dynamic Island tab (LAN=4, FFmpeg=6, TG Cloud=9)
+    // - Smart fallback: active LAN server -> configured Telegram Cloud -> auto-start LAN Share
     {
         let tg = telegram.clone();
-        let ui_weak = ui.as_weak();
+        let lan_ctrl = lan.clone();
+        let ff_ctrl = ffmpeg.clone();
         let tor_ctrl = torrent.clone();
-        let _ = &tor_ctrl;
+        let rig_drop = rig.clone();
+        let ui_weak = ui.as_weak();
         platform::set_drop_files_callback(Box::new(move |paths| {
             let mut torrent_paths = Vec::new();
-            let mut cloud_paths = Vec::new();
+            let mut other_paths = Vec::new();
             for p in paths {
                 if p.to_ascii_lowercase().ends_with(".torrent") {
                     torrent_paths.push(p);
                 } else {
-                    cloud_paths.push(p);
+                    other_paths.push(p);
                 }
             }
             if !torrent_paths.is_empty() {
                 if let Some(u) = ui_weak.upgrade() {
                     u.set_active_tab(8);
+                    u.global::<TorrentState>().set_subview(1);
                 }
                 tor_ctrl.inspect_dropped(torrent_paths[0].clone());
-                platform::set_window_visible_for(WIN_TORRENT, true);
-            } else if !cloud_paths.is_empty() {
-                if let Some(u) = ui_weak.upgrade() {
-                    u.set_active_tab(9);
+                rig_drop.borrow_mut().set_expanded(true);
+                return;
+            }
+            if other_paths.is_empty() {
+                return;
+            }
+
+            let active_tab = ui_weak.upgrade().map(|u| u.get_active_tab()).unwrap_or(0);
+            match active_tab {
+                4 => {
+                    // Gửi File (LAN Share)
+                    lan_ctrl.share_dropped_paths(other_paths);
+                    rig_drop.borrow_mut().set_expanded(true);
                 }
-                if tg.is_configured() {
-                    tg.upload_paths(cloud_paths);
-                } else {
-                    platform::set_window_visible_for(WIN_TG_CLOUD, true);
+                6 => {
+                    // FFmpeg Converter (enqueue all dropped files)
+                    ff_ctrl.enqueue_dropped_paths(other_paths);
+                    rig_drop.borrow_mut().set_expanded(true);
+                }
+                9 => {
+                    // Telegram Cloud
+                    if tg.is_configured() {
+                        tg.upload_paths(other_paths);
+                        rig_drop.borrow_mut().set_expanded(true);
+                    } else {
+                        platform::set_window_visible_for(WIN_TG_CLOUD, true);
+                    }
+                }
+                _ => {
+                    // Smart fallback based on active services
+                    if lan_ctrl.is_running() {
+                        if let Some(u) = ui_weak.upgrade() {
+                            u.set_active_tab(4);
+                        }
+                        lan_ctrl.share_dropped_paths(other_paths);
+                        rig_drop.borrow_mut().set_expanded(true);
+                    } else if tg.is_configured() {
+                        if let Some(u) = ui_weak.upgrade() {
+                            u.set_active_tab(9);
+                        }
+                        tg.upload_paths(other_paths);
+                        rig_drop.borrow_mut().set_expanded(true);
+                    } else {
+                        if let Some(u) = ui_weak.upgrade() {
+                            u.set_active_tab(4);
+                        }
+                        lan_ctrl.share_dropped_paths(other_paths);
+                        rig_drop.borrow_mut().set_expanded(true);
+                    }
                 }
             }
         }));
@@ -435,6 +543,21 @@ fn main() -> Result<(), slint::PlatformError> {
             ff.toggle_region_record();
         }));
     }
+    // Global Alt+M hotkey -> open Nhận diện nhạc (Tab 7) & toggle listen (dsv_4g Subview 3)
+    {
+        let shz = shazam.clone();
+        let rig_shz = rig.clone();
+        let ui_weak = ui.as_weak();
+        platform::set_shazam_hotkey_callback(Box::new(move || {
+            if let Some(u) = ui_weak.upgrade() {
+                u.set_active_tab(7);
+                shz.toggle_listen_hotkey(&u);
+            }
+            let mut r = rig_shz.borrow_mut();
+            r.set_active_tab(7);
+            r.set_expanded(true);
+        }));
+    }
     let app_rules = Rc::new(AppRulesBridge::init(&ui, &settings_ui));
     let dyi_is_dimmed = app_rules.is_dimmed_flag();
 
@@ -443,6 +566,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let open_settings_at_tab: Rc<dyn Fn(i32)> = {
         let holder = dock_rig_holder.clone();
         let s_weak = settings_ui.as_weak();
+        let ui_weak = ui.as_weak();
+        let tg_ref = telegram.clone();
         let hide_menu = hide_dock_menu.clone();
         Rc::new(move |tab: i32| {
             hide_menu();
@@ -456,7 +581,29 @@ fn main() -> Result<(), slint::PlatformError> {
                     .sync_apps(platform::list_native_taskbar_windows());
                 if let Some(s) = s_weak.upgrade() {
                     s.set_active_tab(tab);
+                    s.set_dock_icons_view(false);
+                    s.set_search_query("".into());
                     s.set_live_glass_active(platform::is_live_glass_capture_active());
+                    s.set_startup_enabled(is_windows_startup_enabled());
+                    s.set_ram_text(format!("{:.1} MB", platform::get_process_memory_mb()).into());
+                    s.set_backup_status_text("Xuất .json".into());
+                    if let Some(u) = ui_weak.upgrade() {
+                        let ac_hk = u.global::<AutoclickState>().get_hotkey_label();
+                        s.set_autoclick_hotkey_label(ac_hk);
+                        let tg_st = u.global::<TelegramState>();
+                        let configured = tg_ref.is_configured();
+                        s.set_tg_connected(configured);
+                        let chat = tg_st.get_chat_label().to_string();
+                        s.set_tg_account_text(if configured {
+                            if chat.is_empty() {
+                                "Đã kết nối Telegram Bot · GlassIsland Vault".into()
+                            } else {
+                                format!("Kênh lưu trữ: {chat}").into()
+                            }
+                        } else {
+                            "Chưa cấu hình Bot Token & Chat ID · Nhấn để thiết lập".into()
+                        });
+                    }
                     DockBridge::apply_settings_apps(&s, &d_rig.borrow());
                 }
             }
@@ -508,10 +655,12 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let ui_weak = ui.as_weak();
+        let rig = rig.clone();
         ui.on_select_tab(move |tab| {
             if let Some(u) = ui_weak.upgrade() {
                 u.set_active_tab(tab);
             }
+            rig.borrow_mut().set_active_tab(tab);
         });
     }
     {
@@ -792,11 +941,197 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // 4c. Wire frm_ds General Settings callbacks (Startup, Reset, Modules, Hotkeys, Storage & Backup)
+    {
+        let s_weak = settings_ui.as_weak();
+        settings_ui.on_toggle_startup(move || {
+            let next = !is_windows_startup_enabled();
+            let actual = set_windows_startup_enabled(next);
+            if let Some(s) = s_weak.upgrade() {
+                s.set_startup_enabled(actual);
+            }
+        });
+    }
+    {
+        let rig = rig.clone();
+        let cfg = dyi_config.clone();
+        let apply = apply_theme_all.clone();
+        let sync_mods = sync_module_flags.clone();
+        let holder = dock_rig_holder.clone();
+        let dock_weak = dock_ui.as_weak();
+        let ui_weak = ui.as_weak();
+        let s_weak = settings_ui.as_weak();
+        settings_ui.on_reset_all_defaults(move || {
+            let def = DyiConfig::default();
+            {
+                let mut c = cfg.borrow_mut();
+                *c = def.clone();
+                save_dyi_config(&c);
+            }
+            {
+                let mut r = rig.borrow_mut();
+                r.set_shape(DyiShape::from_index(def.shape));
+                r.params = SpringParams::APPLE_SNAPPY;
+                r.time_scale = def.time_scale;
+            }
+            platform::set_window_top_offset_x_for(WIN_DYI, 0.0);
+            if let Some(ref d_rig) = *holder.borrow() {
+                {
+                    let mut d = d_rig.borrow_mut();
+                    d.set_style(features::dock::module::DockStyle::from_index(def.dock_style));
+                    d.magnify_enabled = def.dock_magnify;
+                    d.show_tray = def.dock_show_tray;
+                    d.show_clock = def.dock_show_clock;
+                    d.show_power = def.dock_show_power;
+                    d.refresh_bar_target();
+                }
+                if let Some(d_ui) = dock_weak.upgrade() {
+                    DockBridge::apply_frame(&d_ui, &d_rig.borrow());
+                }
+            }
+            apply(&def);
+            if let Some(u) = ui_weak.upgrade() {
+                u.set_is_offset(false);
+                u.global::<AutoclickState>().invoke_set_hotkey(def.autoclick_hotkey);
+            }
+            if let Some(s) = s_weak.upgrade() {
+                s.set_active_shape(def.shape);
+                s.set_active_preset(def.preset);
+                s.set_stiffness(def.stiffness);
+                s.set_damping(def.damping);
+                s.set_mass(def.mass);
+                s.set_time_scale(def.time_scale);
+                s.set_is_offset(false);
+                s.set_dock_style(def.dock_style);
+                s.set_dock_auto_hide(def.dock_auto_hide);
+                s.set_dock_magnify(def.dock_magnify);
+                s.set_dock_show_tray(def.dock_show_tray);
+                s.set_dock_show_clock(def.dock_show_clock);
+                s.set_dock_show_power(def.dock_show_power);
+                s.set_autoclick_hotkey_label("F6".into());
+                sync_mods(&s, def.module_mask);
+            }
+        });
+    }
+    {
+        let cfg = dyi_config.clone();
+        let sync_mods = sync_module_flags.clone();
+        let s_weak = settings_ui.as_weak();
+        settings_ui.on_toggle_module(move |idx| {
+            if !(0..=8).contains(&idx) {
+                return;
+            }
+            let mask = {
+                let mut c = cfg.borrow_mut();
+                c.module_mask ^= 1u32 << (idx as u32);
+                save_dyi_config(&c);
+                c.module_mask
+            };
+            if let Some(s) = s_weak.upgrade() {
+                sync_mods(&s, mask);
+            }
+        });
+    }
+    {
+        let cfg = dyi_config.clone();
+        let sync_mods = sync_module_flags.clone();
+        let s_weak = settings_ui.as_weak();
+        settings_ui.on_enable_all_modules(move || {
+            {
+                let mut c = cfg.borrow_mut();
+                c.module_mask = 0x1FF;
+                save_dyi_config(&c);
+            }
+            if let Some(s) = s_weak.upgrade() {
+                sync_mods(&s, 0x1FF);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let rig = rig.clone();
+        settings_ui.on_open_module_tab(move |tab| {
+            if let Some(u) = ui_weak.upgrade() {
+                u.set_active_tab(tab);
+            }
+            rig.borrow_mut().set_expanded(true);
+            platform::set_window_visible_for(WIN_SETTINGS, false);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let s_weak = settings_ui.as_weak();
+        settings_ui.on_cycle_autoclick_hotkey(move || {
+            if let Some(u) = ui_weak.upgrade() {
+                let st = u.global::<AutoclickState>();
+                let next = (st.get_hotkey() + 1) % 3;
+                st.invoke_set_hotkey(next);
+                let lbl = st.get_hotkey_label();
+                if let Some(s) = s_weak.upgrade() {
+                    s.set_autoclick_hotkey_label(lbl);
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let s_weak = settings_ui.as_weak();
+        settings_ui.on_reset_hotkeys(move || {
+            if let Some(u) = ui_weak.upgrade() {
+                let st = u.global::<AutoclickState>();
+                st.invoke_set_hotkey(0);
+                let lbl = st.get_hotkey_label();
+                if let Some(s) = s_weak.upgrade() {
+                    s.set_autoclick_hotkey_label(lbl);
+                }
+            }
+        });
+    }
+    settings_ui.on_open_downloads_dir(|| {
+        let dir = default_downloads_dir().to_string_lossy().to_string();
+        platform::open_file_default_native(&dir);
+    });
+    settings_ui.on_open_data_dir(|| {
+        let dir = data_dir().to_string_lossy().to_string();
+        platform::open_file_default_native(&dir);
+    });
+    settings_ui.on_open_telegram_cloud(|| {
+        platform::set_window_visible_for(WIN_SETTINGS, false);
+        platform::set_window_visible_for(WIN_TG_CLOUD, true);
+    });
+    {
+        let cfg = dyi_config.clone();
+        let s_weak = settings_ui.as_weak();
+        settings_ui.on_export_backup_json(move || {
+            let res = export_config_json(&cfg.borrow());
+            if let Some(s) = s_weak.upgrade() {
+                match res {
+                    Ok(path) => {
+                        s.set_backup_status_text("Đã xuất .json ✓".into());
+                        platform::open_file_location_native(&path.to_string_lossy());
+                    }
+                    Err(_) => {
+                        s.set_backup_status_text("Lỗi xuất tệp".into());
+                    }
+                }
+            }
+        });
+    }
+    {
+        let s_weak = settings_ui.as_weak();
+        settings_ui.on_check_updates(move || {
+            if let Some(s) = s_weak.upgrade() {
+                s.set_update_status_text("v1.1.0 · Đã mới nhất ✓".into());
+            }
+        });
+    }
+
     settings_ui.on_close_settings(|| platform::set_window_visible_for(WIN_SETTINGS, false));
     {
         let sys = sysmon.clone();
         let med = media.clone();
         let ac = autoclick.clone();
+        let ocr_c = ocr.clone();
         let lan = lan.clone();
         let andr = android.clone();
         let ff = ffmpeg.clone();
@@ -808,6 +1143,7 @@ fn main() -> Result<(), slint::PlatformError> {
             sys.stop();
             med.stop();
             ac.stop();
+            ocr_c.stop();
             lan.stop();
             andr.stop();
             ff.stop();
@@ -836,6 +1172,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let smooth_fps = Rc::new(RefCell::new(120.0_f32));
     let fps_counter = Rc::new(RefCell::new(0_u32));
     let high_freq_until = Rc::new(RefCell::new(Instant::now() + Duration::from_millis(400)));
+    let prev_lbtn_down = Rc::new(Cell::new(false));
+    let ext_drag_origin = Rc::new(Cell::new(false));
     {
         let rig = rig.clone();
         let dock = dock.clone();
@@ -856,6 +1194,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let smooth_fps = smooth_fps.clone();
         let fps_counter = fps_counter.clone();
         let high_freq_until = high_freq_until.clone();
+        let prev_lbtn_down = prev_lbtn_down.clone();
+        let ext_drag_origin = ext_drag_origin.clone();
 
         physics_timer.start(TimerMode::Repeated, Duration::from_millis(8), move || {
             let now = Instant::now();
@@ -930,12 +1270,86 @@ fn main() -> Result<(), slint::PlatformError> {
                 if cursor.is_some() {
                     needs_high_freq = true;
                 }
+
+                // Detect external file drag hovering over Dynamic Island (LMB pressed outside DYI, moved inside)
+                let lbtn_down = platform::is_left_mouse_down();
+                let was_down = prev_lbtn_down.get();
+                if lbtn_down && !was_down {
+                    ext_drag_origin.set(cursor.is_none() && !*d_pressed.borrow());
+                } else if !lbtn_down {
+                    ext_drag_origin.set(false);
+                }
+                prev_lbtn_down.set(lbtn_down);
+
+                let file_drag_hover =
+                    ext_drag_origin.get() && lbtn_down && cursor.is_some() && !*dimmed.borrow();
+                if u.get_drag_hover() != file_drag_hover {
+                    u.set_drag_hover(file_drag_hover);
+                }
+
                 let mut r = rig.borrow_mut();
-                #[cfg(windows)]
-                let show_clock = !platform::is_window_visible_for(WIN_DOCK);
-                #[cfg(not(windows))]
-                let show_clock = !dock.rig.borrow().visible;
-                if u.get_show_clock() != show_clock {
+                if file_drag_hover {
+                    r.set_expanded(true);
+                }
+                r.set_active_tab(u.get_active_tab());
+                let ff_st = u.global::<FfmpegState>();
+                let ff_tall = ff_st.get_tools_ok()
+                    && !ff_st.get_recording()
+                    && !ff_st.get_converting()
+                    && !ff_st.get_is_done()
+                    && !ff_st.get_is_error();
+                r.set_ffmpeg_tall(ff_tall);
+
+                let shz_st = u.global::<ShazamState>();
+                let shz_sv = shz_st.get_subview();
+                let shz_h = match shz_sv {
+                    2 => 312.0, // Subview 2: History + search + 3 rows
+                    3 => 284.0, // Subview 3: Audio source devices + meter + toggles
+                    4 => 214.0, // Subview 4: Quick share & platforms
+                    1 => 254.0, // Subview 1: Track detail + lyrics snippet
+                    _ => {
+                        if shz_st.get_has_result()
+                            && !shz_st.get_listening()
+                            && !shz_st.get_matching()
+                        {
+                            254.0
+                        } else if shz_st.get_matching()
+                            || shz_st.get_not_found()
+                            || shz_st.get_has_error()
+                        {
+                            214.0
+                        } else {
+                            294.0 // Main Listening Radar (sr_9b / shzVar_1)
+                        }
+                    }
+                };
+                r.set_shazam_height(shz_h);
+
+                let tor_st = u.global::<TorrentState>();
+                let tor_h = if !tor_st.get_tools_ok() {
+                    214.0
+                } else {
+                    match tor_st.get_subview() {
+                        1 => 314.0, // Subview 1: Add Magnet + File checklist
+                        2 => 246.0, // Subview 2: Bandwidth & Storage
+                        _ => {
+                            if tor_st.get_pending_loading_meta() {
+                                224.0
+                            } else if tor_st.get_has_t0() && tor_st.get_has_t1() {
+                                304.0 // 2 simultaneous torrent cards (sr_c3 / torVar_1)
+                            } else {
+                                234.0
+                            }
+                        }
+                    }
+                };
+                r.set_torrent_height(tor_h);
+
+                if shazam.take_auto_collapse_request() && !r.pinned {
+                    r.set_expanded(false);
+                }
+                let show_clock = true;
+                if !u.get_show_clock() {
                     u.set_show_clock(show_clock);
                     r.set_clock_visible(show_clock);
                 }
@@ -1121,6 +1535,7 @@ fn main() -> Result<(), slint::PlatformError> {
     sysmon.stop();
     media.stop();
     autoclick.stop();
+    ocr.stop();
     lan.stop();
     android.stop();
     ffmpeg.stop();

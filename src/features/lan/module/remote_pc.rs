@@ -491,10 +491,41 @@ pub fn execute_remote_input(query: &str, body_text: &str) {
                 "voldown" => send_vk(VK_VOLUME_DOWN),
                 "mute" => send_vk(VK_VOLUME_MUTE),
                 "play" => send_vk(VK_MEDIA_PLAY_PAUSE),
+                "prev" => send_vk(VIRTUAL_KEY(0xB1)),
+                "next" => send_vk(VIRTUAL_KEY(0xB0)),
+                "screenshot" => send_vk(VIRTUAL_KEY(0x2C)),
                 "up" => send_vk(VK_UP),
                 "down" => send_vk(VK_DOWN),
                 "left" => send_vk(VK_LEFT),
                 "right" => send_vk(VK_RIGHT),
+                _ => {}
+            }
+        }
+        "vol" => {
+            if let Some(v) = parse_query_param(query, "v").and_then(|s| s.parse::<f32>().ok()) {
+                let _ = crate::features::devices::module::audio::set_master_volume(
+                    (v / 100.0).clamp(0.0, 1.0),
+                );
+            }
+        }
+        "power" => {
+            let op = parse_query_param(query, "op").unwrap_or("");
+            match op {
+                "lock" => {
+                    let _ = std::process::Command::new("rundll32.exe")
+                        .args(["user32.dll,LockWorkStation"])
+                        .spawn();
+                }
+                "sleep" => {
+                    let _ = std::process::Command::new("rundll32.exe")
+                        .args(["powrprof.dll,SetSuspendState", "0,1,0"])
+                        .spawn();
+                }
+                "shutdown" => {
+                    let _ = std::process::Command::new("shutdown")
+                        .args(["/s", "/t", "0"])
+                        .spawn();
+                }
                 _ => {}
             }
         }

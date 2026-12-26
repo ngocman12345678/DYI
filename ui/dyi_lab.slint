@@ -1,6 +1,6 @@
 import { Icons, IconLabel } from "shared/icons.slint";
 import { Theme } from "shared/theme.slint";
-import { ActionArea, CompactStat, SoundWave, TabChip } from "shared/components.slint";
+import { ActionArea, CompactStat, SoundWave } from "shared/components.slint";
 import { SysmonState, SysmonCollapsed, SysmonExpanded } from "sysmon/ui/sysmon.slint";
 import { MediaState, MediaCollapsed, MediaExpanded } from "media/ui/media.slint";
 import { AutoclickState, AutoclickCollapsed, AutoclickExpanded } from "autoclick/ui/autoclick.slint";
@@ -8,7 +8,7 @@ import { OcrState, OcrCollapsed, OcrExpanded } from "ocr/ui/ocr.slint";
 import { LanState, LanCollapsed, LanExpanded } from "lan/ui/lan.slint";
 import { PhoneState, PhoneCollapsed, PhoneExpanded } from "android/ui/android.slint";
 import { FfmpegState, FfmpegCollapsed, FfmpegExpanded } from "ffmpeg/ui/ffmpeg.slint";
-import { ShazamState, ShazamCollapsed, ShazamExpanded } from "shazam/ui/shazam.slint";
+import { ShazamState, ShazamCollapsed, ShazamExpanded, ShazamHistoryRowModel } from "shazam/ui/shazam.slint";
 import { TelegramState, TelegramCollapsed, TelegramExpanded } from "telegram/ui/telegram.slint";
 import { TorrentState, TorrentCollapsed, TorrentExpanded } from "torrent/ui/torrent.slint";
 
@@ -18,16 +18,131 @@ export { SpotlightWindow, SpotlightResultModel } from "spotlight/ui/spotlight.sl
 export { SettingsWindow, SettingsAppRow, SettingsRuleRow } from "settings.slint";
 export { TelegramCloudWindow, TgExplorerItem, TgGridRow } from "telegram/ui/manager.slint";
 export { TorrentManagerWindow, TorrentRowModel, TorrentFileRowModel } from "torrent/ui/manager.slint";
-export { DevicesPopupWindow, MonitorRowModel, AudioDeviceRowModel, UsbDriveRowModel, WirelessDeviceRowModel } from "devices/ui/devices.slint";
+export { DevicesPopupWindow, MonitorRowModel, AudioDeviceRowModel, AppAudioRowModel, UsbDriveRowModel, WirelessDeviceRowModel } from "devices/ui/devices.slint";
 
 export { Theme } from "shared/theme.slint";
+export { ShazamHistoryRowModel } from "shazam/ui/shazam.slint";
 export { SysmonState, MediaState, AutoclickState, OcrState, LanState, PhoneState, FfmpegState, ShazamState, TelegramState, TorrentState }
 
-// ─── WINDOW 0: LEAN PURE DYI SHELL (560 × 248 — 120Hz Spring Geometry Shell) ───
+// ─── FUNCTION BAR PILL (matches 01 · Media h4MXZ) ───
+component NavPill inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> show-dot: false;
+    in property <color> dot-color: #ffffff;
+    callback clicked;
+
+    height: 28px;
+    min-width: 28px;
+    border-radius: 14px;
+    background: root.active
+        ? (Theme.is-glass ? Theme.tab-chip-active : #ffffff1f)
+        : (ta.has-hover ? Theme.chip-hover : (Theme.is-glass ? Theme.chip-bg : #ffffff0d));
+    border-width: ta.has-focus ? 1px : 0px;
+    border-color: Theme.focus-ring;
+
+    HorizontalLayout {
+        height: 28px;
+        padding-left: root.active ? 10px : 5.5px;
+        padding-right: root.active ? 12px : 5.5px;
+        spacing: root.active ? 6px : 0px;
+        alignment: center;
+
+        Image {
+            width: 17px;
+            height: 17px;
+            y: (parent.height - self.height) * 0.5;
+            source: root.icon;
+            colorize: (root.active || ta.has-hover) ? Theme.text-primary : Theme.text-secondary;
+            image-fit: contain;
+        }
+
+        if root.active: Text {
+            text: root.label;
+            color: Theme.text-primary;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    if !root.active && root.show-dot: Rectangle {
+        x: parent.width - 7px;
+        y: 3px;
+        width: 5px;
+        height: 5px;
+        border-radius: 2.5px;
+        background: root.dot-color;
+    }
+
+    ta := ActionArea {
+        label: root.label;
+        clicked => { root.clicked(); }
+    }
+}
+
+component MoreToolPill inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> show-dot: false;
+    in property <color> dot-color: #ffffff;
+    callback clicked;
+
+    height: 30px;
+    border-radius: 15px;
+    background: root.active
+        ? (Theme.is-glass ? Theme.tab-chip-active : #ffffff1f)
+        : (ta.has-hover ? Theme.chip-hover : (Theme.is-glass ? Theme.chip-bg : #ffffff0d));
+    border-width: 1px;
+    border-color: ta.has-focus ? Theme.focus-ring : (root.active ? Theme.chip-active-border : Theme.card-border);
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        alignment: center;
+
+        Image {
+            width: 16.5px;
+            height: 16.5px;
+            y: (parent.height - self.height) * 0.5;
+            source: root.icon;
+            colorize: root.active ? Theme.text-primary : Theme.text-secondary;
+            image-fit: contain;
+        }
+
+        Text {
+            min-width: 0px;
+            text: root.label;
+            color: root.active ? Theme.text-primary : Theme.text-secondary;
+            font-size: 11.5px;
+            font-weight: root.active ? 650 : 550;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if root.show-dot: Rectangle {
+            width: 5px;
+            height: 5px;
+            y: (parent.height - self.height) * 0.5;
+            border-radius: 2.5px;
+            background: root.dot-color;
+        }
+    }
+
+    ta := ActionArea {
+        label: root.label;
+        clicked => { root.clicked(); }
+    }
+}
+
+// ─── WINDOW 0: LEAN PURE DYI SHELL (560 × 404 — 120Hz Spring Geometry Shell) ───
 export component DyiLabWindow inherits Window {
     title: "Dynamic Island";
     width: 560px;
-    height: 248px;
+    height: 404px;
     no-frame: true;
     always-on-top: true;
     background: transparent;
@@ -68,10 +183,11 @@ export component DyiLabWindow inherits Window {
 
     // Shell state
     in-out property <bool> is-pinned: false;
-    in property <bool> show-clock: false;
+    in property <bool> show-clock: true;
     in property <string> clock-text: "12:00 AM";
     in property <bool> is-dimmed: false;
     in property <bool> is-offset: false;
+    in property <bool> drag-hover: false;
     in property <float> dim-opacity: 0.75;
     // Active tab: 0=System, 1=Media, 2=Click, 3=OCR, 4=LAN, 5=Phone, 6=Rec, 7=Shazam, 8=Torrent, 9=Cloud
     in-out property <int> active-tab: 0;
@@ -85,7 +201,8 @@ export component DyiLabWindow inherits Window {
     callback unpin-collapse();
 
     property <float> island-opacity: root.is-dimmed ? clamp(root.dim-opacity, 0.20, 0.95) : 1.0;
-    property <int> first-tool: 0;
+    property <bool> more-open: false;
+    property <int> slot6-tab: (root.active-tab == 5 || root.active-tab == 7 || root.active-tab == 8 || root.active-tab == 9) ? root.active-tab : 6;
 
     key-scope := FocusScope {
         width: 100%;
@@ -163,22 +280,22 @@ export component DyiLabWindow inherits Window {
             if root.active-tab == 0 && root.sat-l-w >= 46.0: CompactStat { width: 100%; height: 100%; label: "CPU"; value-text: SysmonState.cpu-text; pct: SysmonState.cpu-pct; }
             if root.active-tab == 1 && root.sat-l-w >= 34.0: Rectangle {
                 x: (parent.width - 24px) * 0.5; y: (parent.height - 24px) * 0.5;
-                width: 24px; height: 24px; border-radius: 7px; background: #171a24; clip: true;
+                width: 24px; height: 24px; border-radius: 7px; background: Theme.icon-box-bg; clip: true;
                 if MediaState.has-cover: Image { width: 100%; height: 100%; source: MediaState.cover; image-fit: cover; }
-                if !MediaState.has-cover: Image { source: Icons.music; colorize: MediaState.accent; width: 13px; height: 13px; image-fit: contain; }
+                if !MediaState.has-cover: Image { source: Icons.music; colorize: MediaState.accent; width: 16px; height: 16px; image-fit: contain; }
             }
             if root.active-tab == 2 && root.sat-l-w >= 46.0: Text { text: AutoclickState.cps-text; color: #fbbf24; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-            if root.active-tab == 3 && root.sat-l-w >= 46.0: Text { text: "OCR"; color: OcrState.busy ? #60a5fa : #e2e8f0; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-            if root.active-tab == 4 && root.sat-l-w >= 46.0: Text { text: "LAN"; color: LanState.running ? #34d399 : #94a3b8; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-            if root.active-tab == 5 && root.sat-l-w >= 46.0: Text { text: PhoneState.live ? "LIVE" : (PhoneState.wifi ? "WiFi" : "USB"); color: PhoneState.live ? #34d399 : #e2e8f0; font-size: 11.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-            if root.active-tab == 6 && root.sat-l-w >= 46.0: Text { text: FfmpegState.recording ? "REC" : "FF"; color: FfmpegState.recording ? #f87171 : #e2e8f0; font-size: 12px; font-weight: 750; horizontal-alignment: center; vertical-alignment: center; }
-            if root.active-tab == 7 && root.sat-l-w >= 46.0: Text { text: (ShazamState.listening || ShazamState.matching) ? "ID..." : "ID"; color: (ShazamState.listening || ShazamState.matching) ? #38bdf8 : #e2e8f0; font-size: 12px; font-weight: 750; horizontal-alignment: center; vertical-alignment: center; }
-            if root.active-tab == 8 && root.sat-l-w >= 46.0: Text { text: TorrentState.active ? TorrentState.task-pct-text : "BT"; color: TorrentState.active ? #34d399 : #e2e8f0; font-size: 12px; font-weight: 750; horizontal-alignment: center; vertical-alignment: center; }
+            if root.active-tab == 3 && root.sat-l-w >= 46.0: Text { text: "OCR"; color: OcrState.live || OcrState.busy ? #ffffff : Theme.text-secondary; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            if root.active-tab == 4 && root.sat-l-w >= 46.0: Text { text: "LAN"; color: LanState.running ? #34d399 : Theme.text-muted; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            if root.active-tab == 5 && root.sat-l-w >= 46.0: Text { text: PhoneState.live ? "LIVE" : (PhoneState.wifi ? "WiFi" : "USB"); color: PhoneState.live ? #34d399 : Theme.text-secondary; font-size: 11.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            if root.active-tab == 6 && root.sat-l-w >= 46.0: Text { text: FfmpegState.recording ? "REC" : (FfmpegState.converting ? (FfmpegState.progress-pct + "%") : "FF"); color: (FfmpegState.recording || FfmpegState.converting) ? #ffffff : Theme.text-secondary; font-size: 12px; font-weight: 750; horizontal-alignment: center; vertical-alignment: center; }
+            if root.active-tab == 7 && root.sat-l-w >= 46.0: Text { text: (ShazamState.listening || ShazamState.matching) ? "ID..." : "ID"; color: (ShazamState.listening || ShazamState.matching) ? #ffffff : Theme.text-secondary; font-size: 12px; font-weight: 750; horizontal-alignment: center; vertical-alignment: center; }
+            if root.active-tab == 8 && root.sat-l-w >= 46.0: Text { text: TorrentState.active ? TorrentState.task-pct-text : "BT"; color: TorrentState.active ? #ffffff : Theme.text-secondary; font-size: 12px; font-weight: 750; horizontal-alignment: center; vertical-alignment: center; }
             if root.active-tab == 9 && root.sat-l-w >= 46.0: Text {
                 text: TelegramState.busy
                     ? ((TelegramState.progress > 0.01 && TelegramState.progress < 0.99) ? (round(TelegramState.progress * 100.0) + "%") : "...")
                     : "TG";
-                color: TelegramState.busy ? #38bdf8 : (TelegramState.connected ? #34d399 : #e2e8f0);
+                color: (TelegramState.busy || TelegramState.connected) ? #ffffff : Theme.text-secondary;
                 font-size: 12px; font-weight: 750;
                 horizontal-alignment: center; vertical-alignment: center;
             }
@@ -195,22 +312,22 @@ export component DyiLabWindow inherits Window {
 
             if root.active-tab == 0 && root.sat-r-w >= 46.0: CompactStat { width: 100%; height: 100%; label: "DSK"; value-text: SysmonState.disk-text; pct: SysmonState.disk-pct; }
             if root.active-tab == 1 && root.sat-r-w >= 34.0: SoundWave { width: 100%; height: 100%; bar-color: MediaState.accent; max-h: 17px; bar-w: 3px; w0: MediaState.wave-0; w1: MediaState.wave-1; w2: MediaState.wave-2; w3: MediaState.wave-3; }
-            if root.active-tab == 2 && root.sat-r-w >= 46.0: Text { text: "#" + AutoclickState.count; color: #f8fafc; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-            if root.active-tab == 3 && root.sat-r-w >= 46.0: IconLabel { icon: Icons.right; icon-size: 11px; text: OcrState.lang-label; tint: #93c5fd; font-size: 12px; font-weight: 700; }
-            if root.active-tab == 4 && root.sat-r-w >= 46.0: IconLabel { icon: LanState.running ? Icons.download : @image-url(""); text: LanState.running ? LanState.received-count : "OFF"; tint: LanState.running ? #34d399 : #64748b; font-size: 12px; font-weight: 700; }
-            if root.active-tab == 5 && root.sat-r-w >= 46.0: Text { text: PhoneState.battery-text != "" ? PhoneState.battery-text : "--"; color: PhoneState.connected ? #f8fafc : #64748b; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-            if root.active-tab == 6 && root.sat-r-w >= 46.0: Text { text: FfmpegState.recording ? FfmpegState.rec-time : (FfmpegState.rec-format == 0 ? "MP4" : "GIF"); color: FfmpegState.recording ? #f8fafc : #94a3b8; font-size: 11.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-            if root.active-tab == 7 && root.sat-r-w >= 34.0: SoundWave { width: 100%; height: 100%; bar-color: #38bdf8; max-h: 17px; bar-w: 3px; w0: ShazamState.wave-0; w1: ShazamState.wave-1; w2: ShazamState.wave-2; w3: ShazamState.wave-3; }
-            if root.active-tab == 8 && root.sat-r-w >= 46.0: Text { text: TorrentState.active ? TorrentState.task-speed : (TorrentState.has-task ? TorrentState.task-eta : "DL"); color: TorrentState.active ? #34d399 : #94a3b8; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            if root.active-tab == 2 && root.sat-r-w >= 46.0: Text { text: "#" + AutoclickState.count; color: Theme.text-primary; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            if root.active-tab == 3 && root.sat-r-w >= 46.0: IconLabel { icon: Icons.right; icon-size: 13.5px; text: OcrState.lang-label; tint: Theme.text-primary; font-size: 12px; font-weight: 700; }
+            if root.active-tab == 4 && root.sat-r-w >= 46.0: IconLabel { icon: LanState.running ? Icons.download : @image-url(""); text: LanState.running ? LanState.received-count : "OFF"; tint: LanState.running ? #34d399 : Theme.text-subtle; font-size: 12px; font-weight: 700; }
+            if root.active-tab == 5 && root.sat-r-w >= 46.0: Text { text: PhoneState.battery-text != "" ? PhoneState.battery-text : "--"; color: PhoneState.connected ? Theme.text-primary : Theme.text-subtle; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            if root.active-tab == 6 && root.sat-r-w >= 46.0: Text { text: FfmpegState.recording ? FfmpegState.rec-time : (FfmpegState.converting && FfmpegState.speed-text != "" ? FfmpegState.speed-text : FfmpegState.target-label); color: (FfmpegState.recording || FfmpegState.converting) ? Theme.text-primary : Theme.text-muted; font-size: 11.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            if root.active-tab == 7 && root.sat-r-w >= 34.0: SoundWave { width: 100%; height: 100%; bar-color: #ffffff; max-h: 17px; bar-w: 3px; w0: ShazamState.wave-0; w1: ShazamState.wave-1; w2: ShazamState.wave-2; w3: ShazamState.wave-3; }
+            if root.active-tab == 8 && root.sat-r-w >= 46.0: Text { text: TorrentState.active ? TorrentState.task-speed : (TorrentState.has-task ? TorrentState.task-eta : "DL"); color: TorrentState.active ? #ffffff : Theme.text-muted; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
             if root.active-tab == 9 && root.sat-r-w >= 46.0: Rectangle {
                 if TelegramState.enabled && (TelegramState.is-uploading || TelegramState.is-downloading): Image {
-                    width: 14px; height: 14px;
+                    width: 16.5px; height: 16.5px;
                     source: TelegramState.is-uploading ? Icons.upload : Icons.download;
-                    colorize: #38bdf8;
+                    colorize: #ffffff;
                 }
                 if !TelegramState.enabled || (!TelegramState.is-uploading && !TelegramState.is-downloading): Text {
                     text: TelegramState.enabled ? TelegramState.file-count + "F" : "OFF";
-                    color: TelegramState.busy ? #38bdf8 : #94a3b8;
+                    color: TelegramState.busy ? #ffffff : Theme.text-muted;
                     font-size: 11.5px; font-weight: 700;
                     horizontal-alignment: center; vertical-alignment: center;
                 }
@@ -278,22 +395,22 @@ export component DyiLabWindow inherits Window {
             // ORB COLLAPSED VIEW
             if root.main-w < 72.0 && root.main-h >= 22.0 && root.active-tab == 1: Rectangle {
                 x: (parent.width - 26px) * 0.5; y: (parent.height - 26px) * 0.5;
-                width: 26px; height: 26px; border-radius: 13px; background: #171a24; clip: true;
+                width: 26px; height: 26px; border-radius: 13px; background: Theme.icon-box-bg; clip: true;
                 if MediaState.has-cover: Image { width: 100%; height: 100%; source: MediaState.cover; image-fit: cover; }
-                if !MediaState.has-cover: Image { source: Icons.music; colorize: MediaState.accent; width: 13px; height: 13px; image-fit: contain; }
+                if !MediaState.has-cover: Image { source: Icons.music; colorize: MediaState.accent; width: 16px; height: 16px; image-fit: contain; }
             }
             if root.main-w < 72.0 && root.main-h >= 22.0 && root.active-tab != 1: Rectangle {
                 x: (parent.width - 14px) * 0.5; y: (parent.height - 14px) * 0.5;
                 width: 14px; height: 14px; border-radius: 7px;
                 background: root.active-tab == 0 ? SysmonState.peak-dot-color
                     : (root.active-tab == 2 ? (AutoclickState.running ? #f59e0b : #94a3b8)
-                    : (root.active-tab == 3 ? (OcrState.busy ? #60a5fa : #e2e8f0)
+                    : (root.active-tab == 3 ? (OcrState.live || OcrState.busy ? #ffffff : #e2e8f0)
                     : (root.active-tab == 4 ? (LanState.running ? #10b981 : #64748b)
                     : (root.active-tab == 5 ? (PhoneState.live ? #10b981 : (PhoneState.connected ? #60a5fa : #64748b))
-                    : (root.active-tab == 6 ? (FfmpegState.recording ? #ef4444 : #e2e8f0)
-                    : (root.active-tab == 7 ? ((ShazamState.listening || ShazamState.matching) ? #38bdf8 : #94a3b8)
-                    : (root.active-tab == 8 ? (TorrentState.active ? #10b981 : #94a3b8)
-                    : (!TelegramState.enabled ? #64748b : (TelegramState.busy ? #38bdf8 : (TelegramState.connected ? #10b981 : #94a3b8))))))))));
+                    : (root.active-tab == 6 ? ((FfmpegState.recording || FfmpegState.converting) ? #ffffff : #e2e8f0)
+                    : (root.active-tab == 7 ? ((ShazamState.listening || ShazamState.matching) ? #ffffff : #e2e8f0)
+                    : (root.active-tab == 8 ? (TorrentState.active ? #ffffff : #e2e8f0)
+                    : (!TelegramState.enabled ? #64748b : ((TelegramState.busy || TelegramState.connected) ? #ffffff : #e2e8f0)))))))));
             }
 
             // COLLAPSED STRIP VIEW (delegated to active feature UI)
@@ -304,26 +421,27 @@ export component DyiLabWindow inherits Window {
                 opacity: (root.show-clock ? 1.0 : clamp((root.main-h - 20.0) / 12.0, 0.0, 1.0)) * clamp((68.0 - root.main-h) / 22.0, 0.0, 1.0);
 
                 if root.show-clock: Text {
-                    x: parent.width < 130px ? 0px : parent.width - 78px;
-                    width: parent.width < 130px ? parent.width : 78px;
+                    x: parent.width < 130px ? 0px : parent.width - 74px;
+                    width: parent.width < 130px ? parent.width : 74px;
                     height: 100%;
                     text: root.clock-text;
                     color: Theme.text-primary;
-                    horizontal-alignment: center;
+                    horizontal-alignment: parent.width < 130px ? center : right;
                     vertical-alignment: center;
-                    font-size: 13px;
-                    font-weight: 700;
+                    font-size: 12px;
+                    font-weight: 650;
                 }
 
                 if root.show-clock && parent.width >= 130px: Rectangle {
-                    x: parent.width - 83px;
+                    x: parent.width - 80px;
+                    y: (parent.height - self.height) * 0.5;
                     width: 1px; height: 14px;
-                    background: Theme.divider;
+                    background: Theme.is-glass ? Theme.divider : #ffffff1f;
                 }
 
                 if !root.show-clock || parent.width >= 130px: Rectangle {
                     x: 0px;
-                    width: parent.width - (root.show-clock ? 88px : 0px);
+                    width: parent.width - (root.show-clock ? 86px : 0px);
                     height: 100%;
                     clip: true;
                     if root.active-tab == 0: SysmonCollapsed { width: 100%; height: 100%; split-left: root.split-left; split-right: root.split-right; }
@@ -348,153 +466,367 @@ export component DyiLabWindow inherits Window {
                 opacity: clamp((root.main-h - 76.0) / 56.0, 0.0, 1.0);
 
                 VerticalLayout {
-                    width: 100%; height: 100%; spacing: 7px;
+                    width: 100%; height: 100%; spacing: 8px;
 
+                    // ─── FUNCTION BAR (matches pJFM8/h4MXZ) ───
                     HorizontalLayout {
-                        height: 26px; spacing: 5px;
+                        height: 28px;
+                        spacing: 8px;
 
-                        if root.show-clock: Text {
-                            width: 68px; height: parent.height;
-                            text: root.clock-text;
-                            color: Theme.text-primary;
-                            font-size: 12px; font-weight: 700;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
+                        // Left: 6 Monochrome Pills + More (+4)
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
 
-                        tab-bar := Rectangle {
-                            horizontal-stretch: 1;
-                            min-width: 80px;
-                            preferred-width: 80px;
-                            height: 25px; border-radius: 8px;
-                            background: Theme.tab-bar-bg; border-width: 1px; border-color: Theme.card-border;
-                            clip: true;
-
-                            property <int> tool-count: 10;
-                            property <bool> has-overflow: self.width < self.tool-count * 78px + 4px;
-                            property <length> vp-x: self.has-overflow ? 27px : 2px;
-                            property <length> vp-w: max(0px, self.width - 2 * self.vp-x);
-                            property <int> capacity: clamp(floor(self.vp-w / 78px), 1, self.tool-count);
-                            property <int> last-start: self.tool-count - self.capacity;
-                            property <int> selected-tab: root.active-tab;
-                            property <length> wheel-remainder: 0px;
-
-                            pure function shows-tool(index: int) -> bool {
-                                return index >= root.first-tool && index < root.first-tool + self.capacity;
+                            NavPill {
+                                icon: Icons.music;
+                                label: "Media";
+                                active: root.active-tab == 1;
+                                show-dot: MediaState.playing;
+                                dot-color: #ffffff;
+                                clicked => { root.more-open = false; root.select-tab(1); }
+                            }
+                            NavPill {
+                                icon: Icons.cpu;
+                                label: "Hệ thống";
+                                active: root.active-tab == 0;
+                                show-dot: SysmonState.peak-pct >= 75.0;
+                                dot-color: SysmonState.peak-dot-color;
+                                clicked => { root.more-open = false; root.select-tab(0); }
+                            }
+                            NavPill {
+                                icon: Icons.qr-code;
+                                label: "Gửi File";
+                                active: root.active-tab == 4;
+                                show-dot: LanState.running;
+                                dot-color: #10b981;
+                                clicked => { root.more-open = false; root.select-tab(4); }
+                            }
+                            NavPill {
+                                icon: Icons.pointer-click;
+                                label: "Auto Click";
+                                active: root.active-tab == 2;
+                                show-dot: AutoclickState.running;
+                                dot-color: #f59e0b;
+                                clicked => { root.more-open = false; root.select-tab(2); }
+                            }
+                            NavPill {
+                                icon: Icons.scan-text;
+                                label: "Scan & Dịch";
+                                active: root.active-tab == 3;
+                                show-dot: OcrState.busy || OcrState.live;
+                                dot-color: #ffffff;
+                                clicked => { root.more-open = false; root.select-tab(3); }
                             }
 
-                            function reveal-selection() {
-                                root.first-tool = clamp(root.first-tool, max(0, self.selected-tab - self.capacity + 1), min(self.selected-tab, self.last-start));
+                            // 6th dynamic slot (FFmpeg by default, or active secondary tool)
+                            if root.slot6-tab == 6: NavPill {
+                                icon: Icons.film;
+                                label: "FFmpeg";
+                                active: root.active-tab == 6;
+                                show-dot: FfmpegState.recording || FfmpegState.converting;
+                                dot-color: #ffffff;
+                                clicked => { root.more-open = false; root.select-tab(6); }
+                            }
+                            if root.slot6-tab == 5: NavPill {
+                                icon: Icons.smartphone;
+                                label: "Phone";
+                                active: root.active-tab == 5;
+                                show-dot: PhoneState.live || PhoneState.connected || PhoneState.busy || PhoneState.installing;
+                                dot-color: PhoneState.live ? #10b981 : #60a5fa;
+                                clicked => { root.more-open = false; root.select-tab(5); }
+                            }
+                            if root.slot6-tab == 7: NavPill {
+                                icon: Icons.audio-lines;
+                                label: "Nhận diện";
+                                active: root.active-tab == 7;
+                                show-dot: ShazamState.listening || ShazamState.matching;
+                                dot-color: #ffffff;
+                                clicked => { root.more-open = false; root.select-tab(7); }
+                            }
+                            if root.slot6-tab == 8: NavPill {
+                                icon: Icons.download;
+                                label: "Torrent";
+                                active: root.active-tab == 8;
+                                show-dot: TorrentState.active || TorrentState.installing;
+                                dot-color: #ffffff;
+                                clicked => { root.more-open = false; root.select-tab(8); }
+                            }
+                            if root.slot6-tab == 9: NavPill {
+                                icon: Icons.cloud;
+                                label: "TG Cloud";
+                                active: root.active-tab == 9;
+                                show-dot: TelegramState.enabled && (TelegramState.busy || TelegramState.connected);
+                                dot-color: #ffffff;
+                                clicked => { root.more-open = false; root.select-tab(9); }
                             }
 
-                            init => { self.reveal-selection(); }
-                            changed selected-tab => { self.reveal-selection(); }
-                            changed capacity => { self.reveal-selection(); }
-
-                            if tab-bar.has-overflow: Rectangle {
-                                x: 1px; y: 1px;
-                                width: 25px; height: 23px; border-radius: 6px;
-                                background: tl-ta.has-hover ? Theme.btn-hover : transparent;
-                                border-width: tl-ta.has-focus ? 1px : 0px;
+                            // More (+4) overflow toggle pill
+                            Rectangle {
+                                height: 28px;
+                                width: more-row.preferred-width;
+                                border-radius: 14px;
+                                background: root.more-open
+                                    ? (Theme.is-glass ? Theme.tab-chip-active : #ffffff1f)
+                                    : (more-ta.has-hover ? Theme.chip-hover : (Theme.is-glass ? Theme.chip-bg : #ffffff0d));
+                                border-width: more-ta.has-focus ? 1px : 0px;
                                 border-color: Theme.focus-ring;
-                                Image { source: Icons.left; colorize: root.first-tool > 0 ? #e2e8f0 : #475569; width: 13px; height: 13px; image-fit: contain; }
-                                tl-ta := ActionArea {
-                                    label: "Previous tools";
-                                    enabled: root.first-tool > 0;
-                                    clicked => { root.first-tool = max(0, root.first-tool - 1); }
-                                }
-                            }
 
-                            tabs-viewport := TouchArea {
-                                x: tab-bar.vp-x; y: 1px;
-                                width: tab-bar.vp-w; height: 23px;
-                                scroll-event(ev) => {
-                                    if (tab-bar.has-overflow) {
-                                        let delta = ev.delta-x != 0px ? ev.delta-x : ev.delta-y;
-                                        tab-bar.wheel-remainder += delta;
-                                        if (abs(tab-bar.wheel-remainder) >= 24px) {
-                                            root.first-tool = clamp(root.first-tool + (tab-bar.wheel-remainder < 0px ? 1 : -1), 0, tab-bar.last-start);
-                                            tab-bar.wheel-remainder = 0px;
-                                        }
-                                        return accept;
+                                more-row := HorizontalLayout {
+                                    height: 28px;
+                                    padding-left: 9px;
+                                    padding-right: 10px;
+                                    spacing: 4px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: "+4";
+                                        color: root.more-open ? Theme.text-primary : Theme.text-secondary;
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
                                     }
-                                    reject
-                                }
 
-                                Rectangle {
-                                    width: 100%; height: 100%;
-                                    clip: true; background: transparent;
-
-                                    HorizontalLayout {
-                                        width: 100%;
-                                        height: 23px;
-                                        spacing: 2px;
-                                        if tab-bar.shows-tool(0): TabChip { horizontal-stretch: 1; preferred-width: 1px; min-width: 0px; label: "System"; active: root.active-tab == 0; show-dot: SysmonState.peak-pct >= 75.0; dot-color: SysmonState.peak-dot-color; clicked => { root.select-tab(0); } }
-                                        if tab-bar.shows-tool(1): TabChip { horizontal-stretch: 1; preferred-width: 1px; min-width: 0px; label: "Media"; active: root.active-tab == 1; show-dot: MediaState.playing; dot-color: MediaState.accent; clicked => { root.select-tab(1); } }
-                                        if tab-bar.shows-tool(2): TabChip { horizontal-stretch: 1; preferred-width: 1px; min-width: 0px; label: "Auto Clicker"; active: root.active-tab == 2; show-dot: AutoclickState.running; dot-color: #f59e0b; clicked => { root.select-tab(2); } }
-                                        if tab-bar.shows-tool(3): TabChip { horizontal-stretch: 1; preferred-width: 1px; min-width: 0px; label: "Scan Text"; active: root.active-tab == 3; show-dot: OcrState.busy || OcrState.live; dot-color: OcrState.live ? #52dfa3 : #60a5fa; clicked => { root.select-tab(3); } }
-                                        if tab-bar.shows-tool(4): TabChip { horizontal-stretch: 1; preferred-width: 1px; min-width: 0px; label: "LAN Share"; active: root.active-tab == 4; show-dot: LanState.running; dot-color: #10b981; clicked => { root.select-tab(4); } }
-                                        if tab-bar.shows-tool(5): TabChip { horizontal-stretch: 1; preferred-width: 1px; min-width: 0px; label: "Phone"; active: root.active-tab == 5; show-dot: PhoneState.live || PhoneState.connected || PhoneState.busy || PhoneState.installing; dot-color: PhoneState.live ? #10b981 : #60a5fa; clicked => { root.select-tab(5); } }
-                                        if tab-bar.shows-tool(6): TabChip { horizontal-stretch: 1; preferred-width: 1px; min-width: 0px; label: "Recorder"; active: root.active-tab == 6; show-dot: FfmpegState.recording || FfmpegState.converting; dot-color: FfmpegState.recording ? #ef4444 : #60a5fa; clicked => { root.select-tab(6); } }
-                                        if tab-bar.shows-tool(7): TabChip { horizontal-stretch: 1; preferred-width: 1px; min-width: 0px; label: "Shazam"; active: root.active-tab == 7; show-dot: ShazamState.listening || ShazamState.matching; dot-color: #38bdf8; clicked => { root.select-tab(7); } }
-                                        if tab-bar.shows-tool(8): TabChip { horizontal-stretch: 1; preferred-width: 1px; min-width: 0px; label: "Torrent"; active: root.active-tab == 8; show-dot: TorrentState.active || TorrentState.installing; dot-color: TorrentState.active ? #10b981 : #60a5fa; clicked => { root.select-tab(8); } }
-                                        if tab-bar.shows-tool(9): TabChip { horizontal-stretch: 1; preferred-width: 1px; min-width: 0px; label: "Telegram"; active: root.active-tab == 9; show-dot: TelegramState.enabled && (TelegramState.busy || TelegramState.connected); dot-color: TelegramState.busy ? #38bdf8 : #10b981; clicked => { root.select-tab(9); } }
+                                    Image {
+                                        width: 14.5px;
+                                        height: 14.5px;
+                                        y: (parent.height - self.height) * 0.5;
+                                        source: root.more-open ? Icons.up : Icons.chevron-down;
+                                        colorize: root.more-open ? Theme.text-primary : Theme.text-secondary;
+                                        image-fit: contain;
                                     }
                                 }
-                            }
 
-                            if tab-bar.has-overflow: Rectangle {
-                                x: parent.width - 26px; y: 1px;
-                                width: 25px; height: 23px; border-radius: 6px;
-                                background: tr-ta.has-hover ? Theme.btn-hover : transparent;
-                                border-width: tr-ta.has-focus ? 1px : 0px;
-                                border-color: Theme.focus-ring;
-                                Image { source: Icons.right; colorize: root.first-tool < tab-bar.last-start ? #e2e8f0 : #475569; width: 13px; height: 13px; image-fit: contain; }
-                                tr-ta := ActionArea {
-                                    label: "Next tools";
-                                    enabled: root.first-tool < tab-bar.last-start;
-                                    clicked => { root.first-tool = min(tab-bar.last-start, root.first-tool + 1); }
+                                more-ta := ActionArea {
+                                    label: "More tools";
+                                    clicked => { root.more-open = !root.more-open; }
                                 }
                             }
                         }
 
-                        if root.active-tab == 0: Rectangle {
-                            width: 83px; height: 24px; y: (parent.height - self.height) * 0.5;
-                            border-radius: 7px; background: tm-ta.has-hover ? Theme.btn-hover : Theme.chip-bg;
-                            border-width: 1px; border-color: Theme.btn-border;
-                            Text { text: "Task Manager"; color: Theme.text-secondary; font-size: 10.5px; font-weight: 650; horizontal-alignment: center; vertical-alignment: center; }
-                            tm-ta := TouchArea { mouse-cursor: pointer; clicked => { SysmonState.open-task-manager(); } }
-                        }
+                        // Center flexible spacer
+                        Rectangle { horizontal-stretch: 1; background: transparent; }
 
-                        if root.is-offset: Rectangle {
-                            width: 26px; height: 24px; y: (parent.height - self.height) * 0.5;
-                            border-radius: 7px; background: rst-pos-ta.has-hover ? #3b82f655 : Theme.chip-bg;
-                            border-width: 1px; border-color: #60a5fa66;
-                            Image { source: Icons.reset; colorize: #93c5fd; width: 13px; height: 13px; image-fit: contain; }
-                            rst-pos-ta := TouchArea { mouse-cursor: pointer; clicked => { root.reset-position(); } }
-                        }
+                        // Right: Utility buttons + Clock
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: end;
 
-                        Rectangle {
-                            width: 56px; height: 24px; y: (parent.height - self.height) * 0.5;
-                            border-radius: 7px; background: cfg-ta.has-hover ? Theme.btn-hover : Theme.chip-bg;
-                            border-width: 1px; border-color: Theme.btn-border;
-                            Text { text: "Settings"; color: Theme.text-secondary; font-size: 11px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
-                            cfg-ta := TouchArea { mouse-cursor: pointer; clicked => { root.open-settings(); } }
+                            if root.is-offset: Rectangle {
+                                width: 28px; height: 28px;
+                                border-radius: 14px;
+                                background: rst-pos-ta.has-hover ? #3b82f655 : (Theme.is-glass ? Theme.chip-bg : #ffffff0d);
+                                Image { source: Icons.reset; colorize: #93c5fd; width: 15.5px; height: 15.5px; image-fit: contain; }
+                                rst-pos-ta := ActionArea { label: "Reset position"; clicked => { root.reset-position(); } }
+                            }
+
+                            Rectangle {
+                                width: 28px; height: 28px;
+                                border-radius: 14px;
+                                background: cfg-ta.has-hover ? Theme.chip-hover : (Theme.is-glass ? Theme.chip-bg : #ffffff0d);
+                                Image { source: Icons.settings; colorize: cfg-ta.has-hover ? Theme.text-primary : Theme.text-secondary; width: 16.5px; height: 16.5px; image-fit: contain; }
+                                cfg-ta := ActionArea { label: "Settings"; clicked => { root.open-settings(); } }
+                            }
+
+                            if root.show-clock: Text {
+                                text: root.clock-text;
+                                color: Theme.text-primary;
+                                font-size: 13px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
                         }
                     }
 
-                    Rectangle { height: 1px; background: Theme.divider-soft; }
+                    Rectangle { height: 1px; background: Theme.is-glass ? Theme.divider-soft : #ffffff14; }
 
-                    if root.active-tab == 0: SysmonExpanded { vertical-stretch: 1; card-radius: dyi-overlay.card-radius; }
-                    if root.active-tab == 1: MediaExpanded { vertical-stretch: 1; card-radius: dyi-overlay.card-radius; }
-                    if root.active-tab == 2: AutoclickExpanded { vertical-stretch: 1; }
-                    if root.active-tab == 3: OcrExpanded { vertical-stretch: 1; card-radius: dyi-overlay.card-radius; }
-                    if root.active-tab == 4: LanExpanded { vertical-stretch: 1; card-radius: dyi-overlay.card-radius; }
-                    if root.active-tab == 5: PhoneExpanded { vertical-stretch: 1; }
-                    if root.active-tab == 6: FfmpegExpanded { vertical-stretch: 1; card-radius: dyi-overlay.card-radius; }
-                    if root.active-tab == 7: ShazamExpanded { vertical-stretch: 1; card-radius: dyi-overlay.card-radius; }
-                    if root.active-tab == 8: TorrentExpanded { vertical-stretch: 1; card-radius: dyi-overlay.card-radius; }
-                    if root.active-tab == 9: TelegramExpanded { vertical-stretch: 1; card-radius: dyi-overlay.card-radius; }
+                    // ─── MORE TOOLS OVERFLOW DRAWER (when +4 is clicked) ───
+                    if root.more-open: VerticalLayout {
+                        vertical-stretch: 1;
+                        alignment: center;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            MoreToolPill {
+                                horizontal-stretch: 1;
+                                icon: Icons.film; label: "FFmpeg";
+                                active: root.active-tab == 6;
+                                show-dot: FfmpegState.recording || FfmpegState.converting;
+                                dot-color: #ffffff;
+                                clicked => { root.more-open = false; root.select-tab(6); }
+                            }
+                            MoreToolPill {
+                                horizontal-stretch: 1;
+                                icon: Icons.audio-lines; label: "Nhận diện";
+                                active: root.active-tab == 7;
+                                show-dot: ShazamState.listening || ShazamState.matching;
+                                dot-color: #ffffff;
+                                clicked => { root.more-open = false; root.select-tab(7); }
+                            }
+                            MoreToolPill {
+                                horizontal-stretch: 1;
+                                icon: Icons.download; label: "Torrent";
+                                active: root.active-tab == 8;
+                                show-dot: TorrentState.active || TorrentState.installing;
+                                dot-color: #ffffff;
+                                clicked => { root.more-open = false; root.select-tab(8); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            MoreToolPill {
+                                horizontal-stretch: 1;
+                                icon: Icons.cloud; label: "TG Cloud";
+                                active: root.active-tab == 9;
+                                show-dot: TelegramState.enabled && (TelegramState.busy || TelegramState.connected);
+                                dot-color: #ffffff;
+                                clicked => { root.more-open = false; root.select-tab(9); }
+                            }
+                            MoreToolPill {
+                                horizontal-stretch: 1;
+                                icon: Icons.smartphone; label: "Phone";
+                                active: root.active-tab == 5;
+                                show-dot: PhoneState.live || PhoneState.connected || PhoneState.busy || PhoneState.installing;
+                                dot-color: PhoneState.live ? #10b981 : #60a5fa;
+                                clicked => { root.more-open = false; root.select-tab(5); }
+                            }
+                            MoreToolPill {
+                                horizontal-stretch: 1;
+                                icon: Icons.activity; label: "Task Manager";
+                                clicked => { root.more-open = false; SysmonState.open-task-manager(); }
+                            }
+                        }
+                    }
+
+                    if !root.more-open && root.active-tab == 0: SysmonExpanded { vertical-stretch: 1; card-radius: dyi-overlay.card-radius; }
+                    if !root.more-open && root.active-tab == 1: MediaExpanded { vertical-stretch: 1; card-radius: dyi-overlay.card-radius; }
+                    if !root.more-open && root.active-tab == 2: AutoclickExpanded { vertical-stretch: 1; card-radius: dyi-overlay.card-radius; }
+                    if !root.more-open && root.active-tab == 3: OcrExpanded { vertical-stretch: 1; card-radius: dyi-overlay.card-radius; }
+                    if !root.more-open && root.active-tab == 4: LanExpanded { vertical-stretch: 1; card-radius: dyi-overlay.card-radius; }
+                    if !root.more-open && root.active-tab == 5: PhoneExpanded { vertical-stretch: 1; card-radius: dyi-overlay.card-radius; }
+                    if !root.more-open && root.active-tab == 6: FfmpegExpanded { vertical-stretch: 1; card-radius: dyi-overlay.card-radius; }
+                    if !root.more-open && root.active-tab == 7: ShazamExpanded { vertical-stretch: 1; card-radius: dyi-overlay.card-radius; }
+                    if !root.more-open && root.active-tab == 8: TorrentExpanded { vertical-stretch: 1; card-radius: dyi-overlay.card-radius; }
+                    if !root.more-open && root.active-tab == 9: TelegramExpanded { vertical-stretch: 1; card-radius: dyi-overlay.card-radius; }
+                }
+            }
+
+            // ─── DASHED DROP ZONE OVERLAY (visible when dragging files over Dynamic Island) ───
+            if root.drag-hover && root.main-w >= 200.0 && root.main-h >= 60.0: Rectangle {
+                x: parent.safe-pad-x;
+                y: max(10px, parent.safe-pad-top);
+                width: max(0px, parent.width - parent.safe-pad-x * 2);
+                height: max(0px, parent.height - max(10px, parent.safe-pad-top) - max(10px, parent.safe-pad-bottom));
+                border-radius: 16px;
+                background: Theme.is-glass ? #040405c8 : #040405eb;
+                clip: true;
+
+                // Crisp dashed perimeter border (SVG path segments)
+                Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-x: 0; viewbox-y: 0; viewbox-width: 440; viewbox-height: 180;
+                    stroke: #ffffffa8;
+                    stroke-width: 1.6px;
+                    fill: transparent;
+                    // Top dashed edge
+                    MoveTo { x: 18; y: 2; } LineTo { x: 34; y: 2; }
+                    MoveTo { x: 46; y: 2; } LineTo { x: 62; y: 2; }
+                    MoveTo { x: 74; y: 2; } LineTo { x: 90; y: 2; }
+                    MoveTo { x: 102; y: 2; } LineTo { x: 118; y: 2; }
+                    MoveTo { x: 130; y: 2; } LineTo { x: 146; y: 2; }
+                    MoveTo { x: 158; y: 2; } LineTo { x: 174; y: 2; }
+                    MoveTo { x: 186; y: 2; } LineTo { x: 202; y: 2; }
+                    MoveTo { x: 214; y: 2; } LineTo { x: 230; y: 2; }
+                    MoveTo { x: 242; y: 2; } LineTo { x: 258; y: 2; }
+                    MoveTo { x: 270; y: 2; } LineTo { x: 286; y: 2; }
+                    MoveTo { x: 298; y: 2; } LineTo { x: 314; y: 2; }
+                    MoveTo { x: 326; y: 2; } LineTo { x: 342; y: 2; }
+                    MoveTo { x: 354; y: 2; } LineTo { x: 370; y: 2; }
+                    MoveTo { x: 382; y: 2; } LineTo { x: 398; y: 2; }
+                    MoveTo { x: 410; y: 2; } LineTo { x: 422; y: 2; }
+                    // Bottom dashed edge
+                    MoveTo { x: 18; y: 178; } LineTo { x: 34; y: 178; }
+                    MoveTo { x: 46; y: 178; } LineTo { x: 62; y: 178; }
+                    MoveTo { x: 74; y: 178; } LineTo { x: 90; y: 178; }
+                    MoveTo { x: 102; y: 178; } LineTo { x: 118; y: 178; }
+                    MoveTo { x: 130; y: 178; } LineTo { x: 146; y: 178; }
+                    MoveTo { x: 158; y: 178; } LineTo { x: 174; y: 178; }
+                    MoveTo { x: 186; y: 178; } LineTo { x: 202; y: 178; }
+                    MoveTo { x: 214; y: 178; } LineTo { x: 230; y: 178; }
+                    MoveTo { x: 242; y: 178; } LineTo { x: 258; y: 178; }
+                    MoveTo { x: 270; y: 178; } LineTo { x: 286; y: 178; }
+                    MoveTo { x: 298; y: 178; } LineTo { x: 314; y: 178; }
+                    MoveTo { x: 326; y: 178; } LineTo { x: 342; y: 178; }
+                    MoveTo { x: 354; y: 178; } LineTo { x: 370; y: 178; }
+                    MoveTo { x: 382; y: 178; } LineTo { x: 398; y: 178; }
+                    MoveTo { x: 410; y: 178; } LineTo { x: 422; y: 178; }
+                    // Left dashed edge
+                    MoveTo { x: 2; y: 18; } LineTo { x: 2; y: 34; }
+                    MoveTo { x: 2; y: 46; } LineTo { x: 2; y: 62; }
+                    MoveTo { x: 2; y: 74; } LineTo { x: 2; y: 90; }
+                    MoveTo { x: 2; y: 102; } LineTo { x: 2; y: 118; }
+                    MoveTo { x: 2; y: 130; } LineTo { x: 2; y: 146; }
+                    MoveTo { x: 2; y: 156; } LineTo { x: 2; y: 164; }
+                    // Right dashed edge
+                    MoveTo { x: 438; y: 18; } LineTo { x: 438; y: 34; }
+                    MoveTo { x: 438; y: 46; } LineTo { x: 438; y: 62; }
+                    MoveTo { x: 438; y: 74; } LineTo { x: 438; y: 90; }
+                    MoveTo { x: 438; y: 102; } LineTo { x: 438; y: 118; }
+                    MoveTo { x: 438; y: 130; } LineTo { x: 438; y: 146; }
+                    MoveTo { x: 438; y: 156; } LineTo { x: 438; y: 164; }
+                }
+
+                VerticalLayout {
+                    width: 100%;
+                    height: 100%;
+                    alignment: center;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 44px;
+                            height: 44px;
+                            border-radius: 22px;
+                            background: #ffffff1a;
+                            border-width: 1px;
+                            border-color: #ffffff36;
+
+                            Image {
+                                width: 24px;
+                                height: 24px;
+                                source: root.active-tab == 4 ? Icons.qr-code
+                                    : (root.active-tab == 6 ? Icons.film
+                                    : (root.active-tab == 8 ? Icons.download
+                                    : (root.active-tab == 9 ? Icons.cloud : Icons.upload)));
+                                colorize: #ffffff;
+                                image-fit: contain;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: root.active-tab == 4 ? "Thả tệp để chia sẻ qua LAN (QR)"
+                            : (root.active-tab == 6 ? "Thả video để chuyển đổi bằng FFmpeg"
+                            : (root.active-tab == 8 ? "Thả tệp .torrent để tải xuống"
+                            : (root.active-tab == 9 ? "Thả tệp để tải lên Telegram Cloud"
+                            : "Thả tệp vào đây để gửi nhanh")));
+                        color: #ffffff;
+                        font-size: 13.5px;
+                        font-weight: 650;
+                        horizontal-alignment: center;
+                    }
+
+                    Text {
+                        text: "Tệp .torrent luôn mở Torrent Manager · Kéo thả nhiều tệp cùng lúc";
+                        color: Theme.text-secondary;
+                        font-size: 10.5px;
+                        font-weight: 400;
+                        horizontal-alignment: center;
+                    }
                 }
             }
         }

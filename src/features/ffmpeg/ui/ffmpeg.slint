@@ -1,228 +1,1220 @@
-import { Icons, IconLabel } from "shared/icons.slint";
+import { Icons } from "shared/icons.slint";
 import { Theme } from "shared/theme.slint";
-import { MiniChip, LoadingBar, LoadingDots } from "shared/components.slint";
+import { LoadingBar, LoadingDots } from "shared/components.slint";
 
 export global FfmpegState {
     in property <bool> tools-ok: false;
     in property <bool> installing: false;
     in property <bool> recording: false;
     in property <bool> converting: false;
+    in property <bool> is-done: false;
+    in property <bool> is-error: false;
+
     in-out property <int> rec-format: 0;  // 0=MP4, 1=GIF
     in property <string> rec-time: "00:00";
-    in property <string> status: "Ready · Record screen or convert media";
+
+    in-out property <int> preset: 0;        // 0=Đổi MP4, 1=Nén, 2=Tách MP3, 3=Tạo GIF
+    in-out property <int> output-format: 0; // 0=MP4, 1=MKV, 2=WebM, 3=MOV, 4=MP3
+    in-out property <int> codec: 0;         // 0=H.264, 1=H.265
+    in-out property <bool> use-nvenc: false;
+
+    in property <int> queue-count: 0;
+    in property <string> queue-item0-name: "";
+    in property <string> queue-item0-meta: "";
+    in property <string> queue-item1-name: "";
+    in property <string> queue-item1-meta: "";
+    in property <int> queue-overflow: 0;
+
+    in property <string> active-file: "";
+    in property <int> active-index: 0;
+    in property <int> active-total: 0;
+    in property <string> target-label: "MP4";
+    in property <float> progress: 0.0;
+    in property <int> progress-pct: 0;
+    in property <string> speed-text: "";
+    in property <string> eta-text: "";
+    in property <string> render-meta: "";
+
+    in property <string> done-title: "";
+    in property <string> done-sub: "";
+    in property <string> done-collapsed: "";
+
+    in property <string> error-title: "";
+    in property <string> error-detail: "";
+    in property <string> error-collapsed: "";
+    in property <bool> error-is-nvenc: false;
+
+    in property <string> status: "Sẵn sàng · Kéo thả video hoặc audio";
     in property <string> last-output: "";
 
     callback install-tools();
+    callback reinstall-tools();
     callback set-format(int);
     callback toggle-record();
     callback toggle-region-record();
-    callback convert(int); // 0=Compress MP4, 1=Extract MP3, 2=To GIF
+
+    callback set-preset(int);
+    callback set-output-format(int);
+    callback set-codec(int);
+    callback toggle-nvenc();
+    callback pick-files();
+    callback clear-queue();
+    callback start-queue();
+    callback cancel-conversion();
+    callback retry-failed();
+    callback retry-cpu();
+    callback dismiss-status();
     callback open-output();
+    callback open-file();
 }
 
+// ─── MONOCHROME PRESET PILL (Đổi MP4 / Nén / Tách MP3 / Tạo GIF — matches ref_a1) ───
+component PresetPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 26px;
+    border-radius: 13px;
+    background: root.active ? #ffffff : (ta.has-hover ? #ffffff18 : #ffffff0d);
+    border-width: root.active ? 0px : 1px;
+    border-color: #ffffff14;
+
+    Text {
+        text: root.label;
+        color: root.active ? #040405 : Theme.text-secondary;
+        font-size: 10px;
+        font-weight: root.active ? 700 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// ─── MONOCHROME SMALL FORMAT / CODEC PILL (matches fmtCard_5f) ───
+component SmallOptionPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 24px;
+    border-radius: 12px;
+    background: root.active ? #ffffff1f : (ta.has-hover ? #ffffff14 : #ffffff0a);
+    border-width: 1px;
+    border-color: root.active ? #ffffff2e : #ffffff12;
+
+    Text {
+        text: root.label;
+        color: root.active ? Theme.text-primary : Theme.text-muted;
+        font-size: 10px;
+        font-weight: root.active ? 600 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// ─── DASHED ROUNDED BORDER FOR DROP ZONE (matches dz_6f strokeDash: [4, 3]) ───
+component DashedDropBorder inherits Path {
+    in property <color> stroke-col: #ffffff33;
+
+    viewbox-x: 0;
+    viewbox-y: 0;
+    viewbox-width: 424;
+    viewbox-height: 98;
+    stroke: root.stroke-col;
+    stroke-width: 1px;
+    fill: transparent;
+
+    // 4 rounded corners (r=12)
+    MoveTo { x: 0.5; y: 11; } QuadraticTo { control-x: 0.5; control-y: 0.5; x: 11; y: 0.5; }
+    MoveTo { x: 413; y: 0.5; } QuadraticTo { control-x: 423.5; control-y: 0.5; x: 423.5; y: 11; }
+    MoveTo { x: 423.5; y: 87; } QuadraticTo { control-x: 423.5; control-y: 97.5; x: 413; y: 97.5; }
+    MoveTo { x: 11; y: 97.5; } QuadraticTo { control-x: 0.5; control-y: 97.5; x: 0.5; y: 87; }
+
+    // Top dashed edge
+    MoveTo { x: 16; y: 0.5; } LineTo { x: 24; y: 0.5; }
+    MoveTo { x: 30; y: 0.5; } LineTo { x: 38; y: 0.5; }
+    MoveTo { x: 44; y: 0.5; } LineTo { x: 52; y: 0.5; }
+    MoveTo { x: 58; y: 0.5; } LineTo { x: 66; y: 0.5; }
+    MoveTo { x: 72; y: 0.5; } LineTo { x: 80; y: 0.5; }
+    MoveTo { x: 86; y: 0.5; } LineTo { x: 94; y: 0.5; }
+    MoveTo { x: 100; y: 0.5; } LineTo { x: 108; y: 0.5; }
+    MoveTo { x: 114; y: 0.5; } LineTo { x: 122; y: 0.5; }
+    MoveTo { x: 128; y: 0.5; } LineTo { x: 136; y: 0.5; }
+    MoveTo { x: 142; y: 0.5; } LineTo { x: 150; y: 0.5; }
+    MoveTo { x: 156; y: 0.5; } LineTo { x: 164; y: 0.5; }
+    MoveTo { x: 170; y: 0.5; } LineTo { x: 178; y: 0.5; }
+    MoveTo { x: 184; y: 0.5; } LineTo { x: 192; y: 0.5; }
+    MoveTo { x: 198; y: 0.5; } LineTo { x: 206; y: 0.5; }
+    MoveTo { x: 212; y: 0.5; } LineTo { x: 220; y: 0.5; }
+    MoveTo { x: 226; y: 0.5; } LineTo { x: 234; y: 0.5; }
+    MoveTo { x: 240; y: 0.5; } LineTo { x: 248; y: 0.5; }
+    MoveTo { x: 254; y: 0.5; } LineTo { x: 262; y: 0.5; }
+    MoveTo { x: 268; y: 0.5; } LineTo { x: 276; y: 0.5; }
+    MoveTo { x: 282; y: 0.5; } LineTo { x: 290; y: 0.5; }
+    MoveTo { x: 296; y: 0.5; } LineTo { x: 304; y: 0.5; }
+    MoveTo { x: 310; y: 0.5; } LineTo { x: 318; y: 0.5; }
+    MoveTo { x: 324; y: 0.5; } LineTo { x: 332; y: 0.5; }
+    MoveTo { x: 338; y: 0.5; } LineTo { x: 346; y: 0.5; }
+    MoveTo { x: 352; y: 0.5; } LineTo { x: 360; y: 0.5; }
+    MoveTo { x: 366; y: 0.5; } LineTo { x: 374; y: 0.5; }
+    MoveTo { x: 380; y: 0.5; } LineTo { x: 388; y: 0.5; }
+    MoveTo { x: 394; y: 0.5; } LineTo { x: 402; y: 0.5; }
+    MoveTo { x: 406; y: 0.5; } LineTo { x: 410; y: 0.5; }
+
+    // Bottom dashed edge
+    MoveTo { x: 16; y: 97.5; } LineTo { x: 24; y: 97.5; }
+    MoveTo { x: 30; y: 97.5; } LineTo { x: 38; y: 97.5; }
+    MoveTo { x: 44; y: 97.5; } LineTo { x: 52; y: 97.5; }
+    MoveTo { x: 58; y: 97.5; } LineTo { x: 66; y: 97.5; }
+    MoveTo { x: 72; y: 97.5; } LineTo { x: 80; y: 97.5; }
+    MoveTo { x: 86; y: 97.5; } LineTo { x: 94; y: 97.5; }
+    MoveTo { x: 100; y: 97.5; } LineTo { x: 108; y: 97.5; }
+    MoveTo { x: 114; y: 97.5; } LineTo { x: 122; y: 97.5; }
+    MoveTo { x: 128; y: 97.5; } LineTo { x: 136; y: 97.5; }
+    MoveTo { x: 142; y: 97.5; } LineTo { x: 150; y: 97.5; }
+    MoveTo { x: 156; y: 97.5; } LineTo { x: 164; y: 97.5; }
+    MoveTo { x: 170; y: 97.5; } LineTo { x: 178; y: 97.5; }
+    MoveTo { x: 184; y: 97.5; } LineTo { x: 192; y: 97.5; }
+    MoveTo { x: 198; y: 97.5; } LineTo { x: 206; y: 97.5; }
+    MoveTo { x: 212; y: 97.5; } LineTo { x: 220; y: 97.5; }
+    MoveTo { x: 226; y: 97.5; } LineTo { x: 234; y: 97.5; }
+    MoveTo { x: 240; y: 97.5; } LineTo { x: 248; y: 97.5; }
+    MoveTo { x: 254; y: 97.5; } LineTo { x: 262; y: 97.5; }
+    MoveTo { x: 268; y: 97.5; } LineTo { x: 276; y: 97.5; }
+    MoveTo { x: 282; y: 97.5; } LineTo { x: 290; y: 97.5; }
+    MoveTo { x: 296; y: 97.5; } LineTo { x: 304; y: 97.5; }
+    MoveTo { x: 310; y: 97.5; } LineTo { x: 318; y: 97.5; }
+    MoveTo { x: 324; y: 97.5; } LineTo { x: 332; y: 97.5; }
+    MoveTo { x: 338; y: 97.5; } LineTo { x: 346; y: 97.5; }
+    MoveTo { x: 352; y: 97.5; } LineTo { x: 360; y: 97.5; }
+    MoveTo { x: 366; y: 97.5; } LineTo { x: 374; y: 97.5; }
+    MoveTo { x: 380; y: 97.5; } LineTo { x: 388; y: 97.5; }
+    MoveTo { x: 394; y: 97.5; } LineTo { x: 402; y: 97.5; }
+    MoveTo { x: 406; y: 97.5; } LineTo { x: 410; y: 97.5; }
+
+    // Left dashed edge
+    MoveTo { x: 0.5; y: 16; } LineTo { x: 0.5; y: 24; }
+    MoveTo { x: 0.5; y: 30; } LineTo { x: 0.5; y: 38; }
+    MoveTo { x: 0.5; y: 44; } LineTo { x: 0.5; y: 52; }
+    MoveTo { x: 0.5; y: 58; } LineTo { x: 0.5; y: 66; }
+    MoveTo { x: 0.5; y: 72; } LineTo { x: 0.5; y: 82; }
+
+    // Right dashed edge
+    MoveTo { x: 423.5; y: 16; } LineTo { x: 423.5; y: 24; }
+    MoveTo { x: 423.5; y: 30; } LineTo { x: 423.5; y: 38; }
+    MoveTo { x: 423.5; y: 44; } LineTo { x: 423.5; y: 52; }
+    MoveTo { x: 423.5; y: 58; } LineTo { x: 423.5; y: 66; }
+    MoveTo { x: 423.5; y: 72; } LineTo { x: 423.5; y: 82; }
+}
+
+// ─── COLLAPSED STRIP (320 × 38 px — matches ffVar_1 & 4 async states in asSec_ba) ───
 export component FfmpegCollapsed inherits HorizontalLayout {
     in property <float> split-left: 0.0;
     in property <float> split-right: 0.0;
 
     spacing: 8px;
 
-    Rectangle {
-        width: 8px; height: 8px;
+    // Left icon (film idle / loader-2 rendering / check done / alert-triangle error)
+    if root.split-left < 0.4: Image {
+        width: 16.5px;
+        height: 16.5px;
         y: (parent.height - self.height) * 0.5;
-        border-radius: 4px;
-        background: FfmpegState.recording ? #ef4444 : (FfmpegState.converting ? #60a5fa : #64748b);
+        source: FfmpegState.is-error || (!FfmpegState.tools-ok && !FfmpegState.installing)
+            ? Icons.alert-triangle
+            : (FfmpegState.converting || FfmpegState.installing
+                ? Icons.loader-2
+                : (FfmpegState.is-done ? Icons.check : Icons.film));
+        colorize: FfmpegState.recording ? #ffffff : Theme.text-secondary;
+        image-fit: contain;
     }
 
-    if root.split-left < 0.4: Text {
-        text: FfmpegState.recording ? "REC" : "FFMPEG";
-        color: FfmpegState.recording ? #f87171 : #94a3b8;
-        font-size: 11px; font-weight: 750;
-        vertical-alignment: center;
+    // Active recording indicator dot
+    if root.split-left < 0.4 && FfmpegState.recording: Rectangle {
+        width: 5px;
+        height: 5px;
+        y: (parent.height - self.height) * 0.5;
+        border-radius: 2.5px;
+        background: #ffffff;
     }
 
+    // Main status text
     Text {
         text: FfmpegState.recording
-            ? ("Recording " + (FfmpegState.rec-format == 0 ? "MP4" : "GIF"))
-            : (FfmpegState.converting ? FfmpegState.status : (FfmpegState.tools-ok ? "Record & Convert" : "Install FFmpeg"));
-        color: #f8fafc; font-size: 12px; font-weight: 650;
-        vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+            ? ("Đang quay " + (FfmpegState.rec-format == 0 ? "MP4" : "GIF"))
+            : (FfmpegState.installing
+                ? "Đang tải FFmpeg..."
+                : (FfmpegState.converting
+                    ? (FfmpegState.progress-pct > 0
+                        ? (FfmpegState.active-file + " · " + FfmpegState.progress-pct + "%")
+                        : (FfmpegState.active-file + " → " + FfmpegState.target-label))
+                    : (FfmpegState.is-error
+                        ? FfmpegState.error-collapsed
+                        : (FfmpegState.is-done
+                            ? FfmpegState.done-collapsed
+                            : (!FfmpegState.tools-ok
+                                ? "Thiếu ffmpeg.exe"
+                                : (FfmpegState.queue-count > 0
+                                    ? ("FFmpeg · " + FfmpegState.queue-count + " tệp chờ")
+                                    : "FFmpeg · Sẵn sàng"))))));
+        color: Theme.text-primary;
+        font-size: 11px;
+        font-weight: 600;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        overflow: elide;
     }
 
-    if root.split-right < 0.4 && !FfmpegState.recording && (FfmpegState.converting || FfmpegState.installing): LoadingDots {
+    // Loading dots when converting without known % or installing
+    if root.split-right < 0.4 && (FfmpegState.installing || (FfmpegState.converting && FfmpegState.progress-pct == 0)): LoadingDots {
         active: true;
         y: (parent.height - self.height) * 0.5;
-        dot-color: #60a5fa;
+        dot-color: #ffffff;
         dot-size: 3.5px;
     }
 
-    if root.split-right < 0.4 && FfmpegState.recording: Text {
-        text: FfmpegState.rec-time;
-        color: #f87171; font-size: 12.5px; font-weight: 750;
-        vertical-alignment: center;
+    // Right status pill badge
+    if root.split-right < 0.4 && !FfmpegState.installing: Rectangle {
+        height: 20px;
+        width: badge-txt.preferred-width + 18px;
+        y: (parent.height - self.height) * 0.5;
+        border-radius: 10px;
+        background: #ffffff14;
+        border-width: FfmpegState.is-error ? 1px : 0px;
+        border-color: #ffffff33;
+
+        badge-txt := Text {
+            text: FfmpegState.recording
+                ? FfmpegState.rec-time
+                : (FfmpegState.converting
+                    ? (FfmpegState.speed-text != ""
+                        ? (FfmpegState.eta-text != "" ? (FfmpegState.speed-text + " · " + FfmpegState.eta-text) : FfmpegState.speed-text)
+                        : "Đang chạy")
+                    : (FfmpegState.is-error
+                        ? (FfmpegState.error-is-nvenc ? "Lỗi codec" : "Lỗi")
+                        : (FfmpegState.is-done
+                            ? "Hoàn tất"
+                            : (!FfmpegState.tools-ok
+                                ? "Cài đặt"
+                                : (FfmpegState.queue-count > 0 ? (FfmpegState.queue-count + " tệp") : "Kéo thả")))));
+            color: FfmpegState.recording ? Theme.text-primary : Theme.text-secondary;
+            font-size: 10px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
 }
 
+// ─── EXPANDED PANEL (460 × ~154px usable body — matches 06 · FFmpeg) ───
 export component FfmpegExpanded inherits Rectangle {
-    in property <length> card-radius: 11px;
+    in property <length> card-radius: 12px;
     background: transparent;
 
+    // ─── STATE 0: MISSING FFMPEG.EXE / INSTALLING (dashed border — matches exp_95) ───
     if !FfmpegState.tools-ok: VerticalLayout {
         alignment: center;
-        spacing: 10px;
+        spacing: 8px;
 
-        Text { text: FfmpegState.installing ? "Downloading FFmpeg..." : "FFmpeg Screen Recorder & Converter"; color: #f8fafc; font-size: 14px; font-weight: 700; horizontal-alignment: center; }
-        Text { text: FfmpegState.status; color: #94a3b8; font-size: 11.5px; horizontal-alignment: center; wrap: word-wrap; }
+        Rectangle {
+            border-radius: root.card-radius == 6px ? 6px : 14px;
+            background: #ffffff0a;
+            clip: true;
 
-        HorizontalLayout {
-            alignment: center;
-            Rectangle {
-                width: 196px; height: 34px; border-radius: 10px;
-                background: FfmpegState.installing ? #3b82f6 : (ff-inst-ta.has-hover ? #ffffff : #e2e8f0);
-
-                Text {
-                    text: FfmpegState.installing ? "Installing (~75 MB)..." : "Install FFmpeg (1-Click)";
-                    color: FfmpegState.installing ? #ffffff : #090a0d;
-                    font-size: 12.5px; font-weight: 750;
-                    horizontal-alignment: center; vertical-alignment: center;
-                }
-
-                ff-inst-ta := TouchArea {
-                    enabled: !FfmpegState.installing;
-                    mouse-cursor: pointer;
-                    clicked => { FfmpegState.install-tools(); }
-                }
+            DashedDropBorder {
+                width: 100%;
+                height: 100%;
+                stroke-col: #ffffff33;
             }
-        }
 
-        if FfmpegState.installing: HorizontalLayout {
-            alignment: center;
-            LoadingBar {
-                width: 220px;
-                bar-height: 4px;
-                active: true;
-                bar-color: #38bdf8;
+            VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 14px;
+                padding-bottom: 14px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: space-between;
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        horizontal-stretch: 1;
+
+                        Image {
+                            width: 21px;
+                            height: 21px;
+                            y: (parent.height - self.height) * 0.5;
+                            source: Icons.alert-triangle;
+                            colorize: #ffffff;
+                            image-fit: contain;
+                        }
+
+                        VerticalLayout {
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: FfmpegState.installing ? "Đang tải FFmpeg (~75 MB)..." : "Thiếu ffmpeg.exe";
+                                color: Theme.text-primary;
+                                font-size: 12px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: FfmpegState.status;
+                                color: Theme.text-muted;
+                                font-size: 10px;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 26px;
+                        width: inst-lbl.preferred-width + 24px;
+                        y: (parent.height - self.height) * 0.5;
+                        border-radius: 13px;
+                        background: FfmpegState.installing ? #ffffff24 : (inst-ta.has-hover ? #e4e4e7 : #ffffff);
+
+                        inst-lbl := Text {
+                            text: FfmpegState.installing ? "Đang tải..." : "Cài FFmpeg";
+                            color: FfmpegState.installing ? Theme.text-primary : #040405;
+                            font-size: 10px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        inst-ta := TouchArea {
+                            enabled: !FfmpegState.installing;
+                            mouse-cursor: pointer;
+                            clicked => { FfmpegState.install-tools(); }
+                        }
+                    }
+                }
+
+                if FfmpegState.installing: LoadingBar {
+                    width: 100%;
+                    bar-height: 4px;
+                    active: true;
+                    bar-color: #ffffff;
+                }
             }
         }
     }
 
-    if FfmpegState.tools-ok: VerticalLayout {
+    // ─── STATE 1: RECORDING SCREEN (Win+Shift+R active) ───
+    if FfmpegState.tools-ok && FfmpegState.recording: VerticalLayout {
+        alignment: center;
         spacing: 8px;
 
-        HorizontalLayout {
-            height: 36px;
-            spacing: 6px;
+        Rectangle {
+            border-radius: root.card-radius;
+            background: #ffffff0d;
+            border-width: 1px;
+            border-color: #ffffff2e;
 
-            Rectangle {
-                horizontal-stretch: 1;
-                border-radius: 10px;
-                background: FfmpegState.recording ? #ef444422 : Theme.card-bg;
-                border-width: 1px;
-                border-color: FfmpegState.recording ? #ef444455 : Theme.card-border;
+            HorizontalLayout {
+                padding: 12px;
+                spacing: 10px;
 
                 HorizontalLayout {
-                    padding-left: 11px; padding-right: 10px; spacing: 8px;
+                    spacing: 8px;
+                    horizontal-stretch: 1;
 
                     Rectangle {
-                        width: 8px; height: 8px;
+                        width: 8px;
+                        height: 8px;
                         y: (parent.height - self.height) * 0.5;
                         border-radius: 4px;
-                        background: FfmpegState.recording ? #ef4444 : (FfmpegState.converting ? #60a5fa : #475569);
+                        background: #ffffff;
+                    }
+
+                    VerticalLayout {
+                        spacing: 2px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: "Đang quay màn hình · " + FfmpegState.rec-time;
+                            color: Theme.text-primary;
+                            font-size: 12px;
+                            font-weight: 650;
+                        }
+                        Text {
+                            text: FfmpegState.status;
+                            color: Theme.text-muted;
+                            font-size: 10px;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 28px;
+                    width: 84px;
+                    y: (parent.height - self.height) * 0.5;
+                    border-radius: 14px;
+                    background: stop-rec-ta.has-hover ? #e4e4e7 : #ffffff;
+
+                    Text {
+                        text: "Dừng quay";
+                        color: #040405;
+                        font-size: 10.5px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    stop-rec-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { FfmpegState.toggle-record(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // ─── STATE 2: RENDERING / CONVERTING (Async State 2 — exp_81) ───
+    if FfmpegState.tools-ok && !FfmpegState.recording && FfmpegState.converting: VerticalLayout {
+        alignment: center;
+        spacing: 8px;
+
+        Rectangle {
+            border-radius: root.card-radius == 6px ? 6px : 14px;
+            background: #ffffff0d;
+            border-width: 1px;
+            border-color: #ffffff1a;
+
+            VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 14px;
+                padding-bottom: 14px;
+                spacing: 10px;
+
+                // Top row: filename (idx/total) · pct%  |  NVENC/CPU · speed · ~eta
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        text: FfmpegState.active-file
+                            + " (" + FfmpegState.active-index + "/" + FfmpegState.active-total + ")"
+                            + (FfmpegState.progress-pct > 0 ? (" · " + FfmpegState.progress-pct + "%") : "");
+                        color: Theme.text-primary;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
                     }
 
                     Text {
-                        text: FfmpegState.recording ? ("REC · " + FfmpegState.rec-time) : "Screen Recorder";
-                        color: FfmpegState.recording ? #fca5a5 : #e2e8f0;
-                        font-size: 12.5px; font-weight: 700;
-                        vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                        text: (FfmpegState.use-nvenc ? "NVENC" : "CPU")
+                            + (FfmpegState.speed-text != "" ? (" · " + FfmpegState.speed-text) : "")
+                            + (FfmpegState.eta-text != "" ? (" · ~" + FfmpegState.eta-text) : "");
+                        color: Theme.text-secondary;
+                        font-size: 10px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // Progress bar (determinate or indeterminate)
+                if FfmpegState.progress > 0.005: Rectangle {
+                    height: 5px;
+                    border-radius: 2.5px;
+                    background: #ffffff24;
+                    clip: true;
+
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width * clamp(FfmpegState.progress, 0.02, 1.0);
+                        height: 100%;
+                        border-radius: 2.5px;
+                        background: #ffffff;
+                        animate width { duration: 140ms; easing: ease-out; }
+                    }
+                }
+
+                if FfmpegState.progress <= 0.005: LoadingBar {
+                    width: 100%;
+                    bar-height: 5px;
+                    active: true;
+                    bar-color: #ffffff;
+                }
+
+                // Bottom row: codec/size meta | Hủy render
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        text: FfmpegState.render-meta;
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                        font-weight: 400;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+
+                    Rectangle {
+                        height: 24px;
+                        width: cancel-txt.preferred-width + 20px;
+                        border-radius: 12px;
+                        background: cancel-ta.has-hover ? #ffffff24 : #ffffff14;
+
+                        cancel-txt := Text {
+                            text: "Hủy render";
+                            color: Theme.text-primary;
+                            font-size: 10px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        cancel-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { FfmpegState.cancel-conversion(); }
+                        }
                     }
                 }
             }
+        }
+    }
 
-            MiniChip { label: "MP4"; active: FfmpegState.rec-format == 0; width: 40px; height: 36px; clicked => { FfmpegState.set-format(0); } }
-            MiniChip { label: "GIF"; active: FfmpegState.rec-format == 1; width: 38px; height: 36px; clicked => { FfmpegState.set-format(1); } }
+    // ─── STATE 3: COMPLETED (Async State 3 — exp_8n) ───
+    if FfmpegState.tools-ok && !FfmpegState.recording && !FfmpegState.converting && FfmpegState.is-done: VerticalLayout {
+        alignment: center;
+        spacing: 8px;
 
-            if !FfmpegState.recording: MiniChip {
-                label: "Region";
-                width: 56px; height: 36px;
-                clicked => { FfmpegState.toggle-region-record(); }
-            }
+        Rectangle {
+            border-radius: root.card-radius == 6px ? 6px : 14px;
+            background: #ffffff0d;
+            border-width: 1px;
+            border-color: #ffffff1a;
 
-            Rectangle {
-                width: FfmpegState.recording ? 96px : 76px; border-radius: 10px;
-                background: FfmpegState.recording
-                    ? (rec-ta.has-hover ? #dc2626 : #ef4444)
-                    : (rec-ta.has-hover ? #ffffff : #e2e8f0);
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 14px;
+                padding-bottom: 14px;
+                spacing: 10px;
 
-                IconLabel { icon: FfmpegState.recording ? Icons.stop : Icons.dot; text: FfmpegState.recording ? "Stop" : "Full"; tint: FfmpegState.recording ? #ffffff : #090a0d; font-size: 12px; font-weight: 750; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    horizontal-stretch: 1;
 
-                rec-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { FfmpegState.toggle-record(); }
+                    Rectangle {
+                        width: 28px;
+                        height: 28px;
+                        y: (parent.height - self.height) * 0.5;
+                        border-radius: 14px;
+                        background: #ffffff;
+
+                        Image {
+                            width: 17.5px;
+                            height: 17.5px;
+                            source: Icons.check;
+                            colorize: #040405;
+                            image-fit: contain;
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 2px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: FfmpegState.done-title;
+                            color: Theme.text-primary;
+                            font-size: 12px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: FfmpegState.done-sub;
+                            color: Theme.text-muted;
+                            font-size: 10px;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    y: (parent.height - self.height) * 0.5;
+                    height: 26px;
+
+                    Rectangle {
+                        height: 26px;
+                        width: dir-txt.preferred-width + 20px;
+                        border-radius: 13px;
+                        background: dir-ta.has-hover ? #ffffff24 : #ffffff14;
+
+                        dir-txt := Text {
+                            text: "Mở thư mục";
+                            color: Theme.text-primary;
+                            font-size: 10px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        dir-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { FfmpegState.open-output(); }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 26px;
+                        width: file-txt.preferred-width + 20px;
+                        border-radius: 13px;
+                        background: file-ta.has-hover ? #e4e4e7 : #ffffff;
+
+                        file-txt := Text {
+                            text: "Mở file";
+                            color: #040405;
+                            font-size: 10px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        file-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { FfmpegState.open-file(); }
+                        }
+                    }
                 }
             }
         }
 
         HorizontalLayout {
-            height: 30px;
-            spacing: 6px;
+            alignment: center;
+            Rectangle {
+                height: 24px;
+                width: back-txt.preferred-width + 22px;
+                border-radius: 12px;
+                background: back-ta.has-hover ? #ffffff1c : #ffffff0d;
 
-            MiniChip {
-                label: "Compress MP4"; horizontal-stretch: 1; height: 30px;
-                opacity: FfmpegState.converting ? 0.5 : 1.0;
-                clicked => { if (!FfmpegState.converting) { FfmpegState.convert(0); } }
+                back-txt := Text {
+                    text: "Xử lý tệp mới";
+                    color: Theme.text-secondary;
+                    font-size: 10px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                back-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { FfmpegState.dismiss-status(); }
+                }
             }
-            MiniChip {
-                label: "Extract MP3"; horizontal-stretch: 1; height: 30px;
-                opacity: FfmpegState.converting ? 0.5 : 1.0;
-                clicked => { if (!FfmpegState.converting) { FfmpegState.convert(1); } }
+        }
+    }
+
+    // ─── STATE 4: ERROR / CODEC FAILURE (Async State 4 — exp_95 dashed card) ───
+    if FfmpegState.tools-ok && !FfmpegState.recording && !FfmpegState.converting && !FfmpegState.is-done && FfmpegState.is-error: VerticalLayout {
+        alignment: center;
+        spacing: 8px;
+
+        Rectangle {
+            border-radius: root.card-radius == 6px ? 6px : 14px;
+            background: #ffffff0a;
+            clip: true;
+
+            DashedDropBorder {
+                width: 100%;
+                height: 100%;
+                stroke-col: #ffffff33;
             }
-            MiniChip {
-                label: "Video to GIF"; horizontal-stretch: 1; height: 30px;
-                opacity: FfmpegState.converting ? 0.5 : 1.0;
-                clicked => { if (!FfmpegState.converting) { FfmpegState.convert(2); } }
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 14px;
+                padding-bottom: 14px;
+                spacing: 10px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    horizontal-stretch: 1;
+
+                    Image {
+                        width: 21px;
+                        height: 21px;
+                        y: (parent.height - self.height) * 0.5;
+                        source: Icons.alert-triangle;
+                        colorize: #ffffff;
+                        image-fit: contain;
+                    }
+
+                    VerticalLayout {
+                        spacing: 2px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: FfmpegState.error-title;
+                            color: Theme.text-primary;
+                            font-size: 12px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: FfmpegState.error-detail;
+                            color: Theme.text-muted;
+                            font-size: 10px;
+                            font-weight: 400;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    height: 26px;
+                    y: (parent.height - self.height) * 0.5;
+
+                    if FfmpegState.error-is-nvenc: Rectangle {
+                        height: 26px;
+                        width: cpu-txt.preferred-width + 20px;
+                        border-radius: 13px;
+                        background: cpu-ta.has-hover ? #ffffff24 : #ffffff14;
+
+                        cpu-txt := Text {
+                            text: "Dùng CPU";
+                            color: Theme.text-primary;
+                            font-size: 10px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        cpu-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { FfmpegState.retry-cpu(); }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 26px;
+                        width: retry-txt.preferred-width + 24px;
+                        border-radius: 13px;
+                        background: retry-ta.has-hover ? #e4e4e7 : #ffffff;
+
+                        retry-txt := Text {
+                            text: "Thử lại";
+                            color: #040405;
+                            font-size: 10px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        retry-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { FfmpegState.retry-failed(); }
+                        }
+                    }
+                }
             }
         }
 
-        Rectangle {
-            vertical-stretch: 1;
-            border-radius: root.card-radius;
-            background: Theme.card-bg;
-            border-width: 1px;
-            border-color: FfmpegState.converting ? #38bdf866 : Theme.card-border;
-            clip: true;
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
 
-            HorizontalLayout {
-                padding-left: 11px; padding-right: 10px; spacing: 8px;
+            Rectangle {
+                height: 22px;
+                width: reinst-txt.preferred-width + 20px;
+                border-radius: 11px;
+                background: reinst-ta.has-hover ? #ffffff1c : #ffffff0d;
 
-                if FfmpegState.converting: LoadingDots {
-                    active: true;
-                    y: (parent.height - self.height) * 0.5;
-                    dot-color: #60a5fa;
-                    dot-size: 4px;
+                reinst-txt := Text {
+                    text: "Tải lại binary";
+                    color: Theme.text-secondary;
+                    font-size: 10px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
 
-                Text {
-                    text: FfmpegState.status;
-                    color: FfmpegState.converting ? #93c5fd : #cbd5e1;
-                    font-size: 11.5px; font-weight: 600;
-                    vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
-                }
-
-                MiniChip {
-                    label: "Open Folder";
-                    width: 84px; height: 24px;
-                    y: (parent.height - self.height) * 0.5;
-                    clicked => { FfmpegState.open-output(); }
+                reinst-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { FfmpegState.reinstall-tools(); }
                 }
             }
 
-            if FfmpegState.converting: LoadingBar {
-                x: 0px;
-                y: parent.height - 2.5px;
-                width: parent.width;
-                bar-height: 2.5px;
-                active: true;
-                bar-color: #38bdf8;
+            Rectangle {
+                height: 22px;
+                width: dis-txt.preferred-width + 20px;
+                border-radius: 11px;
+                background: dis-ta.has-hover ? #ffffff1c : #ffffff0d;
+
+                dis-txt := Text {
+                    text: "Quay lại";
+                    color: Theme.text-secondary;
+                    font-size: 10px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                dis-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { FfmpegState.dismiss-status(); }
+                }
+            }
+        }
+    }
+
+    // ─── MAIN STATE: PRESET 1-CLICK + FORMAT/CODEC + DROP QUEUE + ACTIONS (matches ref_a1 / exp_47) ───
+    if FfmpegState.tools-ok && !FfmpegState.recording && !FfmpegState.converting && !FfmpegState.is-done && !FfmpegState.is-error: VerticalLayout {
+        spacing: 10px;
+
+        // Card 1: Tác vụ nhanh (1-Click) — preCard_4w
+        Rectangle {
+            border-radius: root.card-radius == 6px ? 6px : 14px;
+            background: #ffffff0d;
+            border-width: 1px;
+            border-color: #ffffff12;
+
+            VerticalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 7px;
+
+                HorizontalLayout {
+                    height: 13px;
+                    Text {
+                        text: "TÁC VỤ NHANH (1-CLICK)";
+                        color: Theme.text-secondary;
+                        font-size: 10px;
+                        font-weight: 600;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: "Lưu: Cùng thư mục gốc";
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    PresetPill { label: "Đổi MP4"; active: FfmpegState.preset == 0; horizontal-stretch: 1; clicked => { FfmpegState.set-preset(0); } }
+                    PresetPill { label: "Nén"; active: FfmpegState.preset == 1; horizontal-stretch: 1; clicked => { FfmpegState.set-preset(1); } }
+                    PresetPill { label: "Tách MP3"; active: FfmpegState.preset == 2; horizontal-stretch: 1; clicked => { FfmpegState.set-preset(2); } }
+                    PresetPill { label: "Tạo GIF"; active: FfmpegState.preset == 3; horizontal-stretch: 1; clicked => { FfmpegState.set-preset(3); } }
+                }
+            }
+        }
+
+        // Card 2: Định dạng & Mã hóa — fmtCard_5f (2 dedicated rows: Formats + Codec & GPU)
+        Rectangle {
+            border-radius: root.card-radius == 6px ? 6px : 14px;
+            background: #ffffff0d;
+            border-width: 1px;
+            border-color: #ffffff12;
+
+            VerticalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 6px;
+
+                HorizontalLayout {
+                    spacing: 5px;
+                    SmallOptionPill { label: "MP4"; active: FfmpegState.output-format == 0 && FfmpegState.preset != 3; horizontal-stretch: 1; clicked => { FfmpegState.set-output-format(0); } }
+                    SmallOptionPill { label: "MKV"; active: FfmpegState.output-format == 1 && FfmpegState.preset != 3; horizontal-stretch: 1; clicked => { FfmpegState.set-output-format(1); } }
+                    SmallOptionPill { label: "WebM"; active: FfmpegState.output-format == 2 && FfmpegState.preset != 3; horizontal-stretch: 1; clicked => { FfmpegState.set-output-format(2); } }
+                    SmallOptionPill { label: "MOV"; active: FfmpegState.output-format == 3 && FfmpegState.preset != 3; horizontal-stretch: 1; clicked => { FfmpegState.set-output-format(3); } }
+                    SmallOptionPill { label: "MP3"; active: FfmpegState.output-format == 4 || FfmpegState.preset == 2; horizontal-stretch: 1; clicked => { FfmpegState.set-output-format(4); } }
+                }
+
+                HorizontalLayout {
+                    spacing: 5px;
+                    SmallOptionPill { label: "H.264"; active: FfmpegState.codec == 0; horizontal-stretch: 1; clicked => { FfmpegState.set-codec(0); } }
+                    SmallOptionPill { label: "H.265"; active: FfmpegState.codec == 1; horizontal-stretch: 1; clicked => { FfmpegState.set-codec(1); } }
+                    SmallOptionPill { label: "NVENC GPU"; active: FfmpegState.use-nvenc; horizontal-stretch: 1; clicked => { FfmpegState.toggle-nvenc(); } }
+                }
+            }
+        }
+
+        // Card 3: Drop Zone & Queue — dz_6f (vertical-stretch: 1)
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: root.card-radius == 6px ? 6px : 12px;
+            background: drop-ta.has-hover ? #ffffff0e : #ffffff08;
+            clip: true;
+
+            DashedDropBorder {
+                width: 100%;
+                height: 100%;
+                stroke-col: drop-ta.has-hover ? #ffffff55 : #ffffff33;
+            }
+
+            drop-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { FfmpegState.pick-files(); }
+            }
+
+            // Empty drop zone (matches Async State 1 dz_75)
+            if FfmpegState.queue-count == 0: VerticalLayout {
+                alignment: center;
+                spacing: 6px;
+                padding: 14px;
+
+                HorizontalLayout {
+                    alignment: center;
+                    Image {
+                        width: 21px;
+                        height: 21px;
+                        source: Icons.file-plus;
+                        colorize: Theme.text-secondary;
+                        image-fit: contain;
+                    }
+                }
+
+                Text {
+                    text: "Kéo thả video hoặc audio vào đây";
+                    color: Theme.text-primary;
+                    font-size: 12px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: "Hỗ trợ MP4, MKV, MOV, WebM, MP3, WAV";
+                    color: Theme.text-muted;
+                    font-size: 10px;
+                    font-weight: 400;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            // Non-empty queue list (up to 2 spacious rows + bottom hint — matches q1_6g / q2_6m / t_6s)
+            if FfmpegState.queue-count > 0: VerticalLayout {
+                padding: 10px;
+                spacing: 6px;
+                alignment: center;
+
+                Rectangle {
+                    height: 27px;
+                    border-radius: 8px;
+                    background: #ffffff0d;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 6px;
+
+                        Image {
+                            width: 15.5px;
+                            height: 15.5px;
+                            y: (parent.height - self.height) * 0.5;
+                            source: Icons.film;
+                            colorize: Theme.text-primary;
+                            image-fit: contain;
+                        }
+                        Text {
+                            text: FfmpegState.queue-item0-name;
+                            color: Theme.text-primary;
+                            font-size: 11px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: FfmpegState.queue-item0-meta;
+                            color: Theme.text-muted;
+                            font-size: 10px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                if FfmpegState.queue-count >= 2: Rectangle {
+                    height: 27px;
+                    border-radius: 8px;
+                    background: #ffffff0d;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 6px;
+
+                        Image {
+                            width: 15.5px;
+                            height: 15.5px;
+                            y: (parent.height - self.height) * 0.5;
+                            source: Icons.film;
+                            colorize: Theme.text-primary;
+                            image-fit: contain;
+                        }
+                        Text {
+                            text: FfmpegState.queue-item1-name;
+                            color: Theme.text-primary;
+                            font-size: 11px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: FfmpegState.queue-item1-meta;
+                            color: Theme.text-muted;
+                            font-size: 10px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                Text {
+                    text: FfmpegState.queue-overflow > 0
+                        ? ("+ " + FfmpegState.queue-overflow + " tệp khác · + Kéo thả thêm video hoặc audio vào đây")
+                        : "+ Kéo thả thêm video hoặc audio vào đây";
+                    color: drop-ta.has-hover ? Theme.text-secondary : Theme.text-muted;
+                    font-size: 10px;
+                    font-weight: 500;
+                    horizontal-alignment: left;
+                    overflow: elide;
+                }
+            }
+        }
+
+        // Row 4: Actions (Chọn file | Xóa list | Xử lý N tệp) — act_6t
+        HorizontalLayout {
+            height: 32px;
+            spacing: 8px;
+
+            Rectangle {
+                height: 32px;
+                width: add-row.preferred-width;
+                border-radius: 16px;
+                background: add-ta.has-hover ? #ffffff1f : #ffffff12;
+
+                add-row := HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 5px;
+                    alignment: center;
+
+                    Image {
+                        width: 14.5px;
+                        height: 14.5px;
+                        y: (parent.height - self.height) * 0.5;
+                        source: Icons.file-plus;
+                        colorize: Theme.text-primary;
+                        image-fit: contain;
+                    }
+                    Text {
+                        text: "Chọn file";
+                        color: Theme.text-primary;
+                        font-size: 11px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+
+                add-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { FfmpegState.pick-files(); }
+                }
+            }
+
+            Rectangle {
+                height: 32px;
+                width: clr-row.preferred-width;
+                border-radius: 16px;
+                background: FfmpegState.queue-count > 0
+                    ? (clr-ta.has-hover ? #ffffff1f : #ffffff12)
+                    : #ffffff08;
+                opacity: FfmpegState.queue-count > 0 ? 1.0 : 0.45;
+
+                clr-row := HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 5px;
+                    alignment: center;
+
+                    Image {
+                        width: 14.5px;
+                        height: 14.5px;
+                        y: (parent.height - self.height) * 0.5;
+                        source: Icons.trash-2;
+                        colorize: Theme.text-primary;
+                        image-fit: contain;
+                    }
+                    Text {
+                        text: "Xóa list";
+                        color: Theme.text-primary;
+                        font-size: 11px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+
+                clr-ta := TouchArea {
+                    enabled: FfmpegState.queue-count > 0;
+                    mouse-cursor: pointer;
+                    clicked => { FfmpegState.clear-queue(); }
+                }
+            }
+
+            Rectangle {
+                height: 32px;
+                horizontal-stretch: 1;
+                border-radius: 16px;
+                background: run-ta.has-hover ? #e4e4e7 : #ffffff;
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: center;
+
+                    Image {
+                        width: 14.5px;
+                        height: 14.5px;
+                        y: (parent.height - self.height) * 0.5;
+                        source: Icons.play;
+                        colorize: #040405;
+                        image-fit: contain;
+                    }
+                    Text {
+                        text: FfmpegState.queue-count > 0
+                            ? ("Xử lý " + FfmpegState.queue-count + " tệp")
+                            : "Chọn & Xử lý";
+                        color: #040405;
+                        font-size: 11px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+
+                run-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { FfmpegState.start-queue(); }
+                }
             }
         }
     }

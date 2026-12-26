@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use slint::ComponentHandle;
 
@@ -11,7 +12,7 @@ use super::module::lan_transfer::{LanSnapshot, LanTransferServer};
 use super::module::qr::render_qr_slint_image;
 
 pub struct LanBridge {
-    server: Rc<LanTransferServer>,
+    server: Arc<LanTransferServer>,
     last_rev: Cell<u64>,
     last_snap: RefCell<Option<LanSnapshot>>,
     last_qr_url: Rc<RefCell<String>>,
@@ -20,7 +21,7 @@ pub struct LanBridge {
 
 impl LanBridge {
     pub fn init(ui: &DyiLabWindow) -> Self {
-        let server = Rc::new(LanTransferServer::new());
+        let server = Arc::new(LanTransferServer::new());
         let last_qr_url = Rc::new(RefCell::new(String::new()));
         let last_peer_connected = Rc::new(Cell::new(false));
         let s = ui.global::<LanState>();
@@ -28,25 +29,39 @@ impl LanBridge {
         {
             let srv = server.clone();
             let ui_weak = ui.as_weak();
-            let qr_cache = last_qr_url.clone();
-            let peer_cache = last_peer_connected.clone();
             s.on_toggle(move || {
-                srv.toggle();
                 if let Some(u) = ui_weak.upgrade() {
-                    Self::apply_snap(&u, &srv.snapshot(), &qr_cache, &peer_cache);
+                    let msg = if srv.is_running() {
+                        "Đang dừng máy chủ LAN..."
+                    } else {
+                        "Đang bật máy chủ LAN..."
+                    };
+                    u.global::<LanState>().set_status(msg.into());
                 }
+                let srv_bg = srv.clone();
+                let ui_bg = ui_weak.clone();
+                std::thread::Builder::new()
+                    .name("dyi-lan-toggle".into())
+                    .spawn(move || {
+                        srv_bg.toggle();
+                        let _ = ui_bg.upgrade_in_event_loop(|_| {});
+                    })
+                    .ok();
             });
         }
         {
             let srv = server.clone();
             let ui_weak = ui.as_weak();
-            let qr_cache = last_qr_url.clone();
-            let peer_cache = last_peer_connected.clone();
             s.on_toggle_remote(move || {
-                srv.toggle_remote();
-                if let Some(u) = ui_weak.upgrade() {
-                    Self::apply_snap(&u, &srv.snapshot(), &qr_cache, &peer_cache);
-                }
+                let srv_bg = srv.clone();
+                let ui_bg = ui_weak.clone();
+                std::thread::Builder::new()
+                    .name("dyi-lan-remote".into())
+                    .spawn(move || {
+                        srv_bg.toggle_remote();
+                        let _ = ui_bg.upgrade_in_event_loop(|_| {});
+                    })
+                    .ok();
             });
         }
         {
@@ -80,7 +95,7 @@ impl LanBridge {
                 }
                 if let Some(u) = ui_weak.upgrade() {
                     u.global::<LanState>()
-                        .set_status("PC clipboard has no text to share".into());
+                        .set_status("Clipboard PC chưa có văn bản để chia sẻ".into());
                 }
             });
         }
@@ -93,7 +108,7 @@ impl LanBridge {
                     clipboard::write_clipboard_text(&url);
                     if let Some(u) = ui_weak.upgrade() {
                         u.global::<LanState>()
-                            .set_status(format!("Copied {}", url).into());
+                            .set_status(format!("Đã sao chép {}", url).into());
                     }
                 }
             });
@@ -107,8 +122,48 @@ impl LanBridge {
                     clipboard::write_clipboard_text(&txt);
                     if let Some(u) = ui_weak.upgrade() {
                         u.global::<LanState>()
-                            .set_status("Copied received text to PC clipboard".into());
+                            .set_status("Đã sao chép văn bản nhận được vào Clipboard".into());
                     }
+                }
+            });
+        }
+        {
+            let srv = server.clone();
+            let ui_weak = ui.as_weak();
+            s.on_open_last_file(move || {
+                let fname = srv.snapshot().last_received_file;
+                if fname.is_empty() {
+                    return;
+                }
+                let full_path = LanTransferServer::downloads_dir().join(&fname);
+                if !full_path.exists() {
+                    if let Some(u) = ui_weak.upgrade() {
+                        u.global::<LanState>()
+                            .set_status("Không tìm thấy tệp vừa nhận".into());
+                    }
+                    return;
+                }
+                #[cfg(windows)]
+                {
+                    use windows::core::{w, HSTRING, PCWSTR};
+                    use windows::Win32::UI::{
+                        Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL,
+                    };
+                    let target = HSTRING::from(full_path.to_string_lossy().as_ref());
+                    unsafe {
+                        ShellExecuteW(
+                            None,
+                            w!("open"),
+                            &target,
+                            PCWSTR::null(),
+                            PCWSTR::null(),
+                            SW_SHOWNORMAL,
+                        );
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = std::process::Command::new("open").arg(&full_path).spawn();
                 }
             });
         }
@@ -116,6 +171,54 @@ impl LanBridge {
             s.on_open_folder(|| {
                 let dir = LanTransferServer::downloads_dir();
                 let _ = std::process::Command::new("explorer").arg(dir).spawn();
+            });
+        }
+        {
+            let srv = server.clone();
+            let ui_weak = ui.as_weak();
+            let qr_cache = last_qr_url.clone();
+            let peer_cache = last_peer_connected.clone();
+            s.on_deny_peer(move || {
+                srv.deny_pending_peer();
+                if let Some(u) = ui_weak.upgrade() {
+                    Self::apply_snap(&u, &srv.snapshot(), &qr_cache, &peer_cache);
+                }
+            });
+        }
+        {
+            let srv = server.clone();
+            let ui_weak = ui.as_weak();
+            let qr_cache = last_qr_url.clone();
+            let peer_cache = last_peer_connected.clone();
+            s.on_cancel_transfer(move || {
+                srv.cancel_transfer();
+                if let Some(u) = ui_weak.upgrade() {
+                    Self::apply_snap(&u, &srv.snapshot(), &qr_cache, &peer_cache);
+                }
+            });
+        }
+        {
+            let srv = server.clone();
+            let ui_weak = ui.as_weak();
+            let qr_cache = last_qr_url.clone();
+            let peer_cache = last_peer_connected.clone();
+            s.on_dismiss_async(move || {
+                srv.dismiss_async_state();
+                if let Some(u) = ui_weak.upgrade() {
+                    Self::apply_snap(&u, &srv.snapshot(), &qr_cache, &peer_cache);
+                }
+            });
+        }
+        {
+            let srv = server.clone();
+            let ui_weak = ui.as_weak();
+            let qr_cache = last_qr_url.clone();
+            let peer_cache = last_peer_connected.clone();
+            s.on_retry_connection(move || {
+                srv.retry_connection();
+                if let Some(u) = ui_weak.upgrade() {
+                    Self::apply_snap(&u, &srv.snapshot(), &qr_cache, &peer_cache);
+                }
             });
         }
 
@@ -145,6 +248,20 @@ impl LanBridge {
         st.set_shared_count(snap.shared_count as i32);
         st.set_last_text(snap.last_received_text.clone().into());
         st.set_last_file(snap.last_received_file.clone().into());
+        st.set_async_state(snap.async_state);
+        st.set_peer_name(snap.peer_name.clone().into());
+        st.set_peer_ip(snap.peer_ip.clone().into());
+        st.set_xfer_title(snap.xfer_title.clone().into());
+        st.set_xfer_collapsed_text(snap.xfer_collapsed_text.clone().into());
+        st.set_xfer_speed_text(snap.xfer_speed_text.clone().into());
+        st.set_xfer_speed_eta_text(snap.xfer_speed_eta_text.clone().into());
+        st.set_xfer_size_text(snap.xfer_size_text.clone().into());
+        st.set_xfer_pct(snap.xfer_pct);
+        st.set_done_title(snap.done_title.clone().into());
+        st.set_done_sub(snap.done_sub.clone().into());
+        st.set_done_collapsed_text(snap.done_collapsed_text.clone().into());
+        st.set_error_title(snap.error_title.clone().into());
+        st.set_error_sub(snap.error_sub.clone().into());
 
         if snap.running && !snap.url.is_empty() {
             let mut prev_url = last_qr_url.borrow_mut();
@@ -183,6 +300,25 @@ impl LanBridge {
         if self.last_snap.borrow().as_ref() != Some(&snap) {
             Self::apply_snap(ui, &snap, &self.last_qr_url, &self.last_peer_connected);
             *self.last_snap.borrow_mut() = Some(snap);
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.server.is_running()
+    }
+
+    pub fn share_dropped_paths(&self, paths: Vec<String>) {
+        for p in paths {
+            self.server.add_shared_file(&p);
+        }
+        if !self.server.is_running() {
+            let srv_bg = self.server.clone();
+            std::thread::Builder::new()
+                .name("dyi-lan-drop-start".into())
+                .spawn(move || {
+                    srv_bg.start();
+                })
+                .ok();
         }
     }
 

@@ -198,7 +198,7 @@ impl TgCloudController {
     }
 
     pub fn snapshot(&self) -> TgCloudSnapshot {
-        self.state.lock().unwrap().clone()
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn cloud_downloads_dir() -> PathBuf {
@@ -463,7 +463,7 @@ pub fn kind_tag_for_name(name: &str) -> &'static str {
 }
 
 fn update_state(state: &Arc<Mutex<TgCloudSnapshot>>, f: impl FnOnce(&mut TgCloudSnapshot)) {
-    let mut s = state.lock().unwrap();
+    let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
     f(&mut s);
     s.rev += 1;
 }
@@ -663,7 +663,7 @@ fn handle_upload(
     }
 
     let (token, chat_id) = {
-        let s = state.lock().unwrap();
+        let s = state.lock().unwrap_or_else(|e| e.into_inner());
         (s.bot_token.clone(), s.chat_id.clone())
     };
     if token.is_empty() || chat_id.is_empty() {
@@ -805,7 +805,7 @@ fn handle_upload(
     };
 
     let (token_sync, chat_sync, files_sync, folders_sync, deleted_sync) = {
-        let mut s = state.lock().unwrap();
+        let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
         s.files.insert(0, entry);
         if folder != "/" && !s.folders.contains(&folder.to_string()) {
             s.folders.push(folder.to_string());
@@ -862,7 +862,7 @@ fn handle_download(
     cancel_flag: &AtomicBool,
 ) {
     let (token, entry_opt) = {
-        let s = state.lock().unwrap();
+        let s = state.lock().unwrap_or_else(|e| e.into_inner());
         (
             s.bot_token.clone(),
             s.files.iter().find(|f| f.id == id).cloned(),
@@ -963,7 +963,7 @@ fn handle_download(
 
 fn handle_delete(state: &Arc<Mutex<TgCloudSnapshot>>, id: &str) {
     let (token, chat_id, entry_opt) = {
-        let s = state.lock().unwrap();
+        let s = state.lock().unwrap_or_else(|e| e.into_inner());
         (
             s.bot_token.clone(),
             s.chat_id.clone(),
@@ -996,7 +996,7 @@ fn handle_delete(state: &Arc<Mutex<TgCloudSnapshot>>, id: &str) {
     }
 
     let (files_sync, folders_sync, deleted_sync) = {
-        let mut s = state.lock().unwrap();
+        let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
         for c in &entry.chunks {
             if c.message_id > 0 && !s.deleted_msg_ids.contains(&c.message_id) {
                 s.deleted_msg_ids.push(c.message_id);
@@ -1040,7 +1040,7 @@ fn handle_create_folder(state: &Arc<Mutex<TgCloudSnapshot>>, parent: &str, name:
         format!("{}/{}", parent_norm, clean)
     };
     let (token, chat_id, files, folders, deleted) = {
-        let mut s = state.lock().unwrap();
+        let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
         if !s.folders.contains(&new_path) {
             s.folders.push(new_path.clone());
             save_tg_index(&s.files, &s.folders, &s.deleted_msg_ids);
@@ -1080,7 +1080,7 @@ fn handle_delete_folder(state: &Arc<Mutex<TgCloudSnapshot>>, path: &str) {
     let parent = parent_folder_path(&norm);
     let prefix = format!("{}/", norm);
     let (token, chat_id, files, folders, deleted) = {
-        let mut s = state.lock().unwrap();
+        let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
         s.folders.retain(|f| f != &norm && !f.starts_with(&prefix));
         for f in &mut s.files {
             if f.folder == norm || f.folder.starts_with(&prefix) {
@@ -1117,7 +1117,7 @@ fn handle_delete_folder(state: &Arc<Mutex<TgCloudSnapshot>>, path: &str) {
 
 fn handle_sync_from_telegram(state: &Arc<Mutex<TgCloudSnapshot>>) {
     let (token, chat_id) = {
-        let s = state.lock().unwrap();
+        let s = state.lock().unwrap_or_else(|e| e.into_inner());
         (s.bot_token.clone(), s.chat_id.clone())
     };
     if token.is_empty() || chat_id.is_empty() {
@@ -1136,7 +1136,7 @@ fn handle_sync_from_telegram(state: &Arc<Mutex<TgCloudSnapshot>>) {
     let mut imported_count = 0usize;
     let mut new_from_updates = false;
     let (mut merged_files, mut merged_folders, mut merged_deleted) = {
-        let s = state.lock().unwrap();
+        let s = state.lock().unwrap_or_else(|e| e.into_inner());
         (s.files.clone(), s.folders.clone(), s.deleted_msg_ids.clone())
     };
 

@@ -1,16 +1,25 @@
-import { Icons, IconLabel } from "shared/icons.slint";
+import { Icons } from "shared/icons.slint";
 import { Theme } from "shared/theme.slint";
-import { SoundWave, LoadingBar, LoadingDots } from "shared/components.slint";
+
+export struct ShazamHistoryRowModel {
+    index: int,
+    label: string,
+    meta: string,
+}
 
 export global ShazamState {
     callback result-ready();
+    in-out property <int> subview: 0; // 0=Radar/Async, 1=Detail+Lyrics, 2=History, 3=AudioSource, 4=QuickShare
+
     in property <bool> listening: false;
     in property <bool> matching: false;
-    in property <int> source: 0; // 0 = PC Audio, 1 = Mic
+    in property <int> source: 0; // 0 = Âm thanh PC, 1 = Microphone
     in property <float> progress: 0.0;
-    in property <string> status: "Tap the orb to identify playing music";
+    in property <int> elapsed-secs: 0;
+    in property <int> remaining-secs: 2;
+    in property <string> status: "Nhấn để lắng nghe & nhận diện nhạc";
 
-    // Real-time 120Hz audio-reactive orb & concentric ripples
+    // Real-time 120Hz audio-reactive radar, concentric ripples & Subview 3 meter
     in property <float> orb-scale: 1.0;
     in property <bool> hearing-sound: false;
     in property <bool> silent-hint: false;
@@ -20,181 +29,894 @@ export global ShazamState {
     in property <float> ripple-a0: 0.0;
     in property <float> ripple-a1: 0.0;
     in property <float> ripple-a2: 0.0;
+    in property <string> live-db-text: "-60 dB";
+    in property <float> input-meter-level: 0.0;
+    in property <string> device-loopback-name: "Loa máy tính (WASAPI Loopback)";
+    in property <string> device-mic-name: "Microphone (Mặc định)";
+    in-out property <bool> auto-save-history: true;
+    in-out property <bool> auto-collapse-6s: true;
 
     in property <bool> has-result: false;
+    in property <bool> not-found: false;
+    in property <bool> has-error: false;
+    in property <string> error-title: "";
+    in property <string> error-detail: "";
+
     in property <string> title: "";
     in property <string> artist: "";
     in property <string> genre: "";
+    in property <string> track-meta: "";
+    in property <string> lyrics-snippet: "";
+    in property <string> lyrics-time: "";
+    in property <string> share-text: "";
+    in-out property <bool> share-copied: false;
     in property <bool> has-cover: false;
     in property <image> cover;
 
+    in property <int> hist-count: 0;
     in property <string> hist-0: "";
+    in property <string> hist-0-meta: "";
     in property <string> hist-1: "";
-    in property <string> hist-2: "";
+    in property <string> hist-1-meta: "";
+    in property <[ShazamHistoryRowModel]> history-rows: [];
 
-    in property <float> wave-0: 0.22;
-    in property <float> wave-1: 0.22;
-    in property <float> wave-2: 0.22;
-    in property <float> wave-3: 0.22;
+    in property <float> wave-0: 0.26;
+    in property <float> wave-1: 0.68;
+    in property <float> wave-2: 0.42;
+    in property <float> wave-3: 0.88;
+    in property <float> wave-4: 0.36;
+    in property <float> wave-5: 0.58;
 
     callback toggle-listen();
+    callback stop-listen();
     callback set-source(int);
+    callback toggle-auto-save();
+    callback toggle-auto-collapse();
     callback copy-result();
+    callback copy-share-text();
     callback open-youtube();
     callback open-spotify();
+    callback open-apple-music();
     callback open-shazam();
     callback select-history(int);
+    callback clear-history();
+    callback set-history-query(string);
+    callback open-subview(int);
+    callback dismiss-status();
 }
 
-// Clean Shazam-inspired interlocking S-wave emblem from the shared SVG catalog
-component ShazamEmblem inherits Image {
-    in property <color> stroke: #f8fafc;
-    source: Icons.shazam;
-    colorize: root.stroke;
-    image-fit: contain;
+// ─── 5-BAR / 6-BAR MONOCHROME WAVEFORM (matches col_5 & wv_5f) ───
+component ShazamWave5 inherits HorizontalLayout {
+    in property <color> bar-color: #ffffff;
+    in property <length> max-h: 14px;
+    in property <float> w0: 0.35;
+    in property <float> w1: 0.78;
+    in property <float> w2: 0.50;
+    in property <float> w3: 1.0;
+    in property <float> w4: 0.42;
+
+    spacing: 2px;
+    alignment: center;
+
+    Rectangle { width: 3px; height: max(4px, root.max-h * clamp(root.w0, 0.2, 1.0)); y: (parent.height - self.height) * 0.5; border-radius: 1.5px; background: root.bar-color; }
+    Rectangle { width: 3px; height: max(4px, root.max-h * clamp(root.w1, 0.2, 1.0)); y: (parent.height - self.height) * 0.5; border-radius: 1.5px; background: root.bar-color; }
+    Rectangle { width: 3px; height: max(4px, root.max-h * clamp(root.w2, 0.2, 1.0)); y: (parent.height - self.height) * 0.5; border-radius: 1.5px; background: root.bar-color; }
+    Rectangle { width: 3px; height: max(4px, root.max-h * clamp(root.w3, 0.2, 1.0)); y: (parent.height - self.height) * 0.5; border-radius: 1.5px; background: root.bar-color; }
+    Rectangle { width: 3px; height: max(4px, root.max-h * clamp(root.w4, 0.2, 1.0)); y: (parent.height - self.height) * 0.5; border-radius: 1.5px; background: root.bar-color; }
 }
 
+component ShazamWave6 inherits HorizontalLayout {
+    in property <color> bar-color: #ffffff;
+    in property <length> max-h: 22px;
+    in property <float> w0: 0.36;
+    in property <float> w1: 0.82;
+    in property <float> w2: 0.50;
+    in property <float> w3: 1.0;
+    in property <float> w4: 0.41;
+    in property <float> w5: 0.68;
+
+    spacing: 2px;
+    alignment: center;
+
+    Rectangle { width: 3px; height: max(5px, root.max-h * clamp(root.w0, 0.2, 1.0)); y: (parent.height - self.height) * 0.5; border-radius: 1.5px; background: root.bar-color; }
+    Rectangle { width: 3px; height: max(5px, root.max-h * clamp(root.w1, 0.2, 1.0)); y: (parent.height - self.height) * 0.5; border-radius: 1.5px; background: root.bar-color; }
+    Rectangle { width: 3px; height: max(5px, root.max-h * clamp(root.w2, 0.2, 1.0)); y: (parent.height - self.height) * 0.5; border-radius: 1.5px; background: root.bar-color; }
+    Rectangle { width: 3px; height: max(5px, root.max-h * clamp(root.w3, 0.2, 1.0)); y: (parent.height - self.height) * 0.5; border-radius: 1.5px; background: root.bar-color; }
+    Rectangle { width: 3px; height: max(5px, root.max-h * clamp(root.w4, 0.2, 1.0)); y: (parent.height - self.height) * 0.5; border-radius: 1.5px; background: root.bar-color; }
+    Rectangle { width: 3px; height: max(5px, root.max-h * clamp(root.w5, 0.2, 1.0)); y: (parent.height - self.height) * 0.5; border-radius: 1.5px; background: root.bar-color; }
+}
+
+// ─── DASHED ERROR BORDER (matches asSec_b3 #4 strokeDash: [4, 3]) ───
+component ShazamDashedBorder inherits Path {
+    in property <color> stroke-col: #ffffff33;
+
+    viewbox-x: 0;
+    viewbox-y: 0;
+    viewbox-width: 424;
+    viewbox-height: 76;
+    stroke: root.stroke-col;
+    stroke-width: 1px;
+    fill: transparent;
+
+    MoveTo { x: 0.5; y: 12; } QuadraticTo { control-x: 0.5; control-y: 0.5; x: 12; y: 0.5; }
+    MoveTo { x: 412; y: 0.5; } QuadraticTo { control-x: 423.5; control-y: 0.5; x: 423.5; y: 12; }
+    MoveTo { x: 423.5; y: 64; } QuadraticTo { control-x: 423.5; control-y: 75.5; x: 412; y: 75.5; }
+    MoveTo { x: 12; y: 75.5; } QuadraticTo { control-x: 0.5; control-y: 75.5; x: 0.5; y: 64; }
+
+    MoveTo { x: 16; y: 0.5; } LineTo { x: 24; y: 0.5; }
+    MoveTo { x: 30; y: 0.5; } LineTo { x: 38; y: 0.5; }
+    MoveTo { x: 44; y: 0.5; } LineTo { x: 52; y: 0.5; }
+    MoveTo { x: 58; y: 0.5; } LineTo { x: 66; y: 0.5; }
+    MoveTo { x: 72; y: 0.5; } LineTo { x: 80; y: 0.5; }
+    MoveTo { x: 86; y: 0.5; } LineTo { x: 94; y: 0.5; }
+    MoveTo { x: 100; y: 0.5; } LineTo { x: 108; y: 0.5; }
+    MoveTo { x: 114; y: 0.5; } LineTo { x: 122; y: 0.5; }
+    MoveTo { x: 128; y: 0.5; } LineTo { x: 136; y: 0.5; }
+    MoveTo { x: 142; y: 0.5; } LineTo { x: 150; y: 0.5; }
+    MoveTo { x: 156; y: 0.5; } LineTo { x: 164; y: 0.5; }
+    MoveTo { x: 170; y: 0.5; } LineTo { x: 178; y: 0.5; }
+    MoveTo { x: 184; y: 0.5; } LineTo { x: 192; y: 0.5; }
+    MoveTo { x: 198; y: 0.5; } LineTo { x: 206; y: 0.5; }
+    MoveTo { x: 212; y: 0.5; } LineTo { x: 220; y: 0.5; }
+    MoveTo { x: 226; y: 0.5; } LineTo { x: 234; y: 0.5; }
+    MoveTo { x: 240; y: 0.5; } LineTo { x: 248; y: 0.5; }
+    MoveTo { x: 254; y: 0.5; } LineTo { x: 262; y: 0.5; }
+    MoveTo { x: 268; y: 0.5; } LineTo { x: 276; y: 0.5; }
+    MoveTo { x: 282; y: 0.5; } LineTo { x: 290; y: 0.5; }
+    MoveTo { x: 296; y: 0.5; } LineTo { x: 304; y: 0.5; }
+    MoveTo { x: 310; y: 0.5; } LineTo { x: 318; y: 0.5; }
+    MoveTo { x: 324; y: 0.5; } LineTo { x: 332; y: 0.5; }
+    MoveTo { x: 338; y: 0.5; } LineTo { x: 346; y: 0.5; }
+    MoveTo { x: 352; y: 0.5; } LineTo { x: 360; y: 0.5; }
+    MoveTo { x: 366; y: 0.5; } LineTo { x: 374; y: 0.5; }
+    MoveTo { x: 380; y: 0.5; } LineTo { x: 388; y: 0.5; }
+    MoveTo { x: 394; y: 0.5; } LineTo { x: 406; y: 0.5; }
+
+    MoveTo { x: 16; y: 75.5; } LineTo { x: 24; y: 75.5; }
+    MoveTo { x: 30; y: 75.5; } LineTo { x: 38; y: 75.5; }
+    MoveTo { x: 44; y: 75.5; } LineTo { x: 52; y: 75.5; }
+    MoveTo { x: 58; y: 75.5; } LineTo { x: 66; y: 75.5; }
+    MoveTo { x: 72; y: 75.5; } LineTo { x: 80; y: 75.5; }
+    MoveTo { x: 86; y: 75.5; } LineTo { x: 94; y: 75.5; }
+    MoveTo { x: 100; y: 75.5; } LineTo { x: 108; y: 75.5; }
+    MoveTo { x: 114; y: 75.5; } LineTo { x: 122; y: 75.5; }
+    MoveTo { x: 128; y: 75.5; } LineTo { x: 136; y: 75.5; }
+    MoveTo { x: 142; y: 75.5; } LineTo { x: 150; y: 75.5; }
+    MoveTo { x: 156; y: 75.5; } LineTo { x: 164; y: 75.5; }
+    MoveTo { x: 170; y: 75.5; } LineTo { x: 178; y: 75.5; }
+    MoveTo { x: 184; y: 75.5; } LineTo { x: 192; y: 75.5; }
+    MoveTo { x: 198; y: 75.5; } LineTo { x: 206; y: 75.5; }
+    MoveTo { x: 212; y: 75.5; } LineTo { x: 220; y: 75.5; }
+    MoveTo { x: 226; y: 75.5; } LineTo { x: 234; y: 75.5; }
+    MoveTo { x: 240; y: 75.5; } LineTo { x: 248; y: 75.5; }
+    MoveTo { x: 254; y: 75.5; } LineTo { x: 262; y: 75.5; }
+    MoveTo { x: 268; y: 75.5; } LineTo { x: 276; y: 75.5; }
+    MoveTo { x: 282; y: 75.5; } LineTo { x: 290; y: 75.5; }
+    MoveTo { x: 296; y: 75.5; } LineTo { x: 304; y: 75.5; }
+    MoveTo { x: 310; y: 75.5; } LineTo { x: 318; y: 75.5; }
+    MoveTo { x: 324; y: 75.5; } LineTo { x: 332; y: 75.5; }
+    MoveTo { x: 338; y: 75.5; } LineTo { x: 346; y: 75.5; }
+    MoveTo { x: 352; y: 75.5; } LineTo { x: 360; y: 75.5; }
+    MoveTo { x: 366; y: 75.5; } LineTo { x: 374; y: 75.5; }
+    MoveTo { x: 380; y: 75.5; } LineTo { x: 388; y: 75.5; }
+    MoveTo { x: 394; y: 75.5; } LineTo { x: 406; y: 75.5; }
+
+    MoveTo { x: 0.5; y: 17; } LineTo { x: 0.5; y: 26; }
+    MoveTo { x: 0.5; y: 33; } LineTo { x: 0.5; y: 42; }
+    MoveTo { x: 0.5; y: 49; } LineTo { x: 0.5; y: 59; }
+
+    MoveTo { x: 423.5; y: 17; } LineTo { x: 423.5; y: 26; }
+    MoveTo { x: 423.5; y: 33; } LineTo { x: 423.5; y: 42; }
+    MoveTo { x: 423.5; y: 49; } LineTo { x: 423.5; y: 59; }
+}
+
+// ─── COLLAPSED STRIP (320 × 38 px — matches shzVar_1 col_5 & 4 async states in asSec_b3) ───
 export component ShazamCollapsed inherits HorizontalLayout {
     in property <float> split-left: 0.0;
     in property <float> split-right: 0.0;
 
     spacing: 8px;
 
-    if root.split-left < 0.4: Rectangle {
-        width: 22px; height: 22px;
+    if root.split-left < 0.4: Image {
+        width: ShazamState.listening ? 17.5px : 16.5px;
+        height: ShazamState.listening ? 17.5px : 16.5px;
         y: (parent.height - self.height) * 0.5;
-        border-radius: 11px;
-        background: (ShazamState.listening || ShazamState.matching)
-            ? (ShazamState.silent-hint ? #1e293b : #0284c7)
-            : #171a24;
-        border-width: 1px;
-        border-color: (ShazamState.listening || ShazamState.matching)
-            ? (ShazamState.silent-hint ? #64748b66 : #38bdf8aa)
-            : #ffffff18;
+        source: ShazamState.has-error
+            ? Icons.wifi-off
+            : (ShazamState.not-found
+                ? Icons.search-x
+                : (ShazamState.matching
+                    ? Icons.loader-2
+                    : (ShazamState.has-result && !ShazamState.listening
+                        ? Icons.check
+                        : Icons.audio-lines)));
+        colorize: ShazamState.listening ? #ffffff : Theme.text-secondary;
+        image-fit: contain;
+    }
 
-        ShazamEmblem {
-            x: 4px; y: 4px; width: 14px; height: 14px;
-            stroke: (ShazamState.listening || ShazamState.matching)
-                ? (ShazamState.silent-hint ? #94a3b8 : #f8fafc)
-                : #38bdf8;
-        }
+    if root.split-left < 0.4 && ShazamState.listening: Rectangle {
+        width: 5px;
+        height: 5px;
+        y: (parent.height - self.height) * 0.5;
+        border-radius: 2.5px;
+        background: #ffffff;
     }
 
     Text {
         text: ShazamState.silent-hint
-            ? "Waiting for sound..."
-            : ((ShazamState.listening || ShazamState.matching)
-                ? ShazamState.status
-                : (ShazamState.has-result
-                    ? (ShazamState.artist != "" ? (ShazamState.title + " — " + ShazamState.artist) : ShazamState.title)
-                    : "Shazam • Tap to ID"));
-        color: ShazamState.silent-hint
-            ? #94a3b8
-            : ((ShazamState.listening || ShazamState.matching) ? #7dd3fc : (ShazamState.has-result ? #f8fafc : #94a3b8));
-        font-size: 12.5px; font-weight: 650;
-        vertical-alignment: center; horizontal-stretch: 1;
+            ? "Đang chờ âm thanh..."
+            : (ShazamState.matching
+                ? ("Đang nghe âm thanh... (" + max(1, ShazamState.elapsed-secs) + "s)")
+                : (ShazamState.listening
+                    ? (ShazamState.source == 0
+                        ? (ShazamState.elapsed-secs > 0 ? ("Đang nghe âm thanh PC... (" + ShazamState.elapsed-secs + "s)") : "Đang nghe âm thanh PC...")
+                        : (ShazamState.elapsed-secs > 0 ? ("Đang nghe từ Micro... (" + ShazamState.elapsed-secs + "s)") : "Đang nghe từ Micro..."))
+                    : (ShazamState.has-error
+                        ? "Mất kết nối máy chủ nhận diện"
+                        : (ShazamState.not-found
+                            ? "Không khớp bài hát nào"
+                            : (ShazamState.has-result
+                                ? (ShazamState.artist != "" ? (ShazamState.title + " · " + ShazamState.artist) : ShazamState.title)
+                                : "Nhận diện · Sẵn sàng")))));
+        color: Theme.text-primary;
+        font-size: 11px;
+        font-weight: 600;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
         overflow: elide;
     }
 
-    if root.split-right < 0.4: SoundWave {
-        width: 24px; height: 100%;
-        bar-color: (ShazamState.hearing-sound || ShazamState.matching) ? #38bdf8 : #475569;
-        max-h: 16px; bar-w: 2.8px;
-        w0: ShazamState.wave-0; w1: ShazamState.wave-1;
-        w2: ShazamState.wave-2; w3: ShazamState.wave-3;
+    if root.split-right < 0.4 && ShazamState.listening: ShazamWave5 {
+        width: 24px;
+        height: 100%;
+        bar-color: ShazamState.hearing-sound ? #ffffff : #71717a;
+        max-h: 14px;
+        w0: ShazamState.wave-0;
+        w1: ShazamState.wave-1;
+        w2: ShazamState.wave-2;
+        w3: ShazamState.wave-3;
+        w4: ShazamState.wave-4;
+    }
+
+    if root.split-right < 0.4 && !ShazamState.listening: Rectangle {
+        height: 20px;
+        width: bdg-txt.preferred-width + 18px;
+        y: (parent.height - self.height) * 0.5;
+        border-radius: 10px;
+        background: #ffffff14;
+        border-width: ShazamState.has-error ? 1px : 0px;
+        border-color: #ffffff33;
+
+        bdg-txt := Text {
+            text: ShazamState.matching
+                ? "Đối chiếu"
+                : (ShazamState.has-error
+                    ? "Lỗi mạng"
+                    : (ShazamState.not-found
+                        ? "Nghe lại"
+                        : (ShazamState.has-result ? "Khớp 99%" : "Nghe ngay")));
+            color: Theme.text-secondary;
+            font-size: 10px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
 }
 
-export component ShazamExpanded inherits VerticalLayout {
-    in property <length> card-radius: 11px;
-    spacing: 6px;
+// ─── EXPANDED PANEL (460 × dynamic height — matches sr_9b, asSec_b3, dsv_4g) ───
+export component ShazamExpanded inherits Rectangle {
+    in property <length> card-radius: 14px;
+    background: transparent;
 
-    // Row 1: Compact Source selector (PC Audio | Mic) + live status pill
-    HorizontalLayout {
-        height: 24px;
-        spacing: 7px;
+    // ─── SUBVIEW 2: LỊCH SỬ NHẬN DIỆN (dsv_4g #2 — isl_2f) ───
+    if ShazamState.subview == 2: VerticalLayout {
+        spacing: 10px;
 
-        Rectangle {
-            width: 122px; height: 24px;
-            opacity: ShazamState.listening || ShazamState.matching ? 0.55 : 1.0;
-            border-radius: 7px; background: Theme.tab-bar-bg;
-            border-width: 1px; border-color: Theme.card-border;
+        HorizontalLayout {
+            height: 20px;
+            alignment: space-between;
 
-            HorizontalLayout {
-                padding: 2px; spacing: 2px;
-
-                Rectangle {
-                    horizontal-stretch: 1; border-radius: 5px;
-                    background: ShazamState.source == 0 ? Theme.tab-chip-active : (src0-ta.has-hover ? Theme.tab-chip-hover : transparent);
-                    Text {
-                        text: "PC Audio";
-                        color: ShazamState.source == 0 ? Theme.text-primary : Theme.text-muted;
-                        font-size: 10.5px; font-weight: ShazamState.source == 0 ? 700 : 500;
-                        horizontal-alignment: center; vertical-alignment: center;
-                    }
-                    src0-ta := TouchArea { enabled: !ShazamState.listening && !ShazamState.matching; mouse-cursor: self.enabled ? pointer : default; clicked => { ShazamState.set-source(0); } }
+            Rectangle {
+                height: 20px;
+                width: hback-txt.preferred-width + 6px;
+                background: transparent;
+                hback-txt := Text {
+                    text: "← Lịch sử nhận diện (" + ShazamState.hist-count + ")";
+                    color: hback-ta.has-hover ? #ffffff : Theme.text-primary;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
                 }
+                hback-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { ShazamState.open-subview(0); }
+                }
+            }
 
-                Rectangle {
-                    width: 42px; border-radius: 5px;
-                    background: ShazamState.source == 1 ? Theme.tab-chip-active : (src1-ta.has-hover ? Theme.tab-chip-hover : transparent);
-                    Text {
-                        text: "Mic";
-                        color: ShazamState.source == 1 ? Theme.text-primary : Theme.text-muted;
-                        font-size: 10.5px; font-weight: ShazamState.source == 1 ? 700 : 500;
-                        horizontal-alignment: center; vertical-alignment: center;
-                    }
-                    src1-ta := TouchArea { enabled: !ShazamState.listening && !ShazamState.matching; mouse-cursor: self.enabled ? pointer : default; clicked => { ShazamState.set-source(1); } }
+            if ShazamState.hist-count > 0: Rectangle {
+                height: 20px;
+                width: hclr-txt.preferred-width + 6px;
+                background: transparent;
+                hclr-txt := Text {
+                    text: "Xóa tất cả";
+                    color: hclr-ta.has-hover ? Theme.text-primary : Theme.text-muted;
+                    font-size: 10px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+                hclr-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { ShazamState.clear-history(); }
                 }
             }
         }
 
-        Rectangle { horizontal-stretch: 1; }
+        // Search input (srch_1k)
+        Rectangle {
+            height: 30px;
+            border-radius: 10px;
+            background: #ffffff08;
+            border-width: 1px;
+            border-color: hist-inp.has-focus ? #ffffff33 : #ffffff14;
 
-        if ShazamState.matching: LoadingDots {
-            active: true;
-            y: (parent.height - self.height) * 0.5;
-            dot-color: #38bdf8;
-            dot-size: 3.5px;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 6px;
+
+                Image {
+                    width: 14.5px;
+                    height: 14.5px;
+                    y: (parent.height - self.height) * 0.5;
+                    source: Icons.search;
+                    colorize: Theme.text-muted;
+                    image-fit: contain;
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 100%;
+                    clip: true;
+
+                    if hist-inp.text == "": Text {
+                        text: "Tìm tên bài hát hoặc nghệ sĩ...";
+                        color: Theme.text-muted;
+                        font-size: 11px;
+                        font-weight: 400;
+                        vertical-alignment: center;
+                    }
+
+                    hist-inp := TextInput {
+                        width: 100%;
+                        height: 100%;
+                        color: Theme.text-primary;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                        single-line: true;
+                        edited => { ShazamState.set-history-query(self.text); }
+                    }
+                }
+            }
         }
 
-        if ShazamState.listening || ShazamState.matching: Text {
-            text: ShazamState.silent-hint
-                ? "Silent • Tap orb to stop"
-                : (ShazamState.matching ? "Matching..." : "Hearing audio • Tap orb to stop");
-            color: ShazamState.silent-hint ? #94a3b8 : #7dd3fc;
-            font-size: 10.5px; font-weight: 600;
-            vertical-alignment: center;
+        if ShazamState.history-rows.length == 0: Rectangle {
+            vertical-stretch: 1;
+            border-radius: 12px;
+            background: #ffffff08;
+            border-width: 1px;
+            border-color: #ffffff12;
+
+            Text {
+                text: ShazamState.hist-count == 0
+                    ? "Chưa có bài hát nào trong lịch sử"
+                    : "Không tìm thấy bài hát phù hợp";
+                color: Theme.text-muted;
+                font-size: 11px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        if ShazamState.history-rows.length > 0: Flickable {
+            vertical-stretch: 1;
+            content-height: hist-list.preferred-height;
+
+            hist-list := VerticalLayout {
+                width: 100%;
+                spacing: 8px;
+
+                for row in ShazamState.history-rows: Rectangle {
+                    height: 46px;
+                    border-radius: 12px;
+                    background: #ffffff0d;
+                    border-width: 1px;
+                    border-color: #ffffff12;
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 10px;
+
+                        Rectangle {
+                            width: 30px;
+                            height: 30px;
+                            y: (parent.height - self.height) * 0.5;
+                            border-radius: 8px;
+                            background: #ffffff14;
+                            Image {
+                                width: 15.5px;
+                                height: 15.5px;
+                                source: Icons.music;
+                                colorize: #ffffff;
+                                image-fit: contain;
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 1px;
+                            Text {
+                                text: row.label;
+                                color: Theme.text-primary;
+                                font-size: 11px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: row.meta;
+                                color: Theme.text-muted;
+                                font-size: 9px;
+                                font-weight: 400;
+                                overflow: elide;
+                            }
+                        }
+
+                        Rectangle {
+                            height: 22px;
+                            width: open-lbl.preferred-width + 18px;
+                            y: (parent.height - self.height) * 0.5;
+                            border-radius: 11px;
+                            background: ho-ta.has-hover ? #ffffff24 : #ffffff14;
+
+                            open-lbl := Text {
+                                text: "Mở";
+                                color: Theme.text-primary;
+                                font-size: 10px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            ho-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { ShazamState.select-history(row.index); }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
-    // Row 2: Central Hero Shazam Orb Stage OR Result Card
-    stage := Rectangle {
-        vertical-stretch: 1;
-        border-radius: root.card-radius;
-        background: Theme.card-bg;
-        border-width: 1px;
-        border-color: (ShazamState.listening || ShazamState.matching)
-            ? (ShazamState.silent-hint ? #64748b44 : #38bdf855)
-            : Theme.card-border;
-        clip: true;
+    // ─── SUBVIEW 3: NGUỒN ÂM THANH & TÙY CHỌN (dsv_4g #3 — isl_3t) ───
+    if ShazamState.subview == 3: VerticalLayout {
+        spacing: 10px;
 
-        // ── RESULT VIEW (with compact right-side Shazam orb to scan a new song) ──
-        if ShazamState.has-result && !ShazamState.listening && !ShazamState.matching: HorizontalLayout {
-            padding: 8px;
-            spacing: 10px;
+        HorizontalLayout {
+            height: 20px;
+            alignment: space-between;
 
             Rectangle {
-                width: 52px; height: 52px;
-                y: (parent.height - self.height) * 0.5;
-                border-radius: 9px; background: #181c28;
-                border-width: 1px; border-color: #ffffff1c; clip: true;
+                height: 20px;
+                width: sback-txt.preferred-width + 6px;
+                background: transparent;
+                sback-txt := Text {
+                    text: "← Nguồn thu âm thanh";
+                    color: sback-ta.has-hover ? #ffffff : Theme.text-primary;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                sback-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { ShazamState.open-subview(0); }
+                }
+            }
+
+            Text {
+                text: "Phím tắt: Alt + M";
+                color: Theme.text-secondary;
+                font-size: 10px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+
+        // Device 1: WASAPI Loopback
+        Rectangle {
+            border-radius: 12px;
+            background: ShazamState.source == 0 ? #ffffff14 : (dev0-ta.has-hover ? #ffffff10 : #ffffff08);
+            border-width: 1px;
+            border-color: ShazamState.source == 0 ? #ffffff2e : #ffffff12;
+
+            dev0-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { ShazamState.set-source(0); }
+            }
+
+            VerticalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 9px;
+                padding-bottom: 9px;
+                spacing: 6px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    Rectangle {
+                        width: 6px;
+                        height: 6px;
+                        y: (parent.height - self.height) * 0.5;
+                        border-radius: 3px;
+                        background: ShazamState.source == 0 ? #ffffff : #71717a;
+                    }
+
+                    Text {
+                        text: ShazamState.device-loopback-name;
+                        color: ShazamState.source == 0 ? Theme.text-primary : Theme.text-secondary;
+                        font-size: 11px;
+                        font-weight: ShazamState.source == 0 ? 600 : 500;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: ShazamState.source == 0 ? (ShazamState.live-db-text + " · Đang chọn") : "Sẵn sàng";
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if ShazamState.source == 0: Rectangle {
+                    height: 4px;
+                    border-radius: 2px;
+                    background: #ffffff1f;
+                    clip: true;
+
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width * clamp(ShazamState.input-meter-level, 0.04, 1.0);
+                        height: 100%;
+                        border-radius: 2px;
+                        background: #ffffff;
+                        animate width { duration: 100ms; easing: ease-out; }
+                    }
+                }
+            }
+        }
+
+        // Device 2: Microphone
+        Rectangle {
+            border-radius: 12px;
+            background: ShazamState.source == 1 ? #ffffff14 : (dev1-ta.has-hover ? #ffffff10 : #ffffff08);
+            border-width: 1px;
+            border-color: ShazamState.source == 1 ? #ffffff2e : #ffffff12;
+
+            dev1-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { ShazamState.set-source(1); }
+            }
+
+            VerticalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 9px;
+                padding-bottom: 9px;
+                spacing: 6px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    Rectangle {
+                        width: 6px;
+                        height: 6px;
+                        y: (parent.height - self.height) * 0.5;
+                        border-radius: 3px;
+                        background: ShazamState.source == 1 ? #ffffff : #71717a;
+                    }
+
+                    Text {
+                        text: ShazamState.device-mic-name;
+                        color: ShazamState.source == 1 ? Theme.text-primary : Theme.text-secondary;
+                        font-size: 11px;
+                        font-weight: ShazamState.source == 1 ? 600 : 500;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: ShazamState.source == 1 ? (ShazamState.live-db-text + " · Đang chọn") : "Sẵn sàng";
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if ShazamState.source == 1: Rectangle {
+                    height: 4px;
+                    border-radius: 2px;
+                    background: #ffffff1f;
+                    clip: true;
+
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width * clamp(ShazamState.input-meter-level, 0.04, 1.0);
+                        height: 100%;
+                        border-radius: 2px;
+                        background: #ffffff;
+                        animate width { duration: 100ms; easing: ease-out; }
+                    }
+                }
+            }
+        }
+
+        // Toggles card (togs_3j)
+        Rectangle {
+            border-radius: 12px;
+            background: #ffffff08;
+            border-width: 1px;
+            border-color: #ffffff12;
+
+            VerticalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 6px;
+
+                HorizontalLayout {
+                    height: 22px;
+                    Text {
+                        text: "Tự động lưu vào Lịch sử";
+                        color: Theme.text-secondary;
+                        font-size: 11px;
+                        font-weight: 500;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        height: 20px;
+                        width: t1-lbl.preferred-width + 18px;
+                        y: (parent.height - self.height) * 0.5;
+                        border-radius: 10px;
+                        background: ShazamState.auto-save-history
+                            ? (t1-ta.has-hover ? #e4e4e7 : #ffffff)
+                            : (t1-ta.has-hover ? #ffffff24 : #ffffff14);
+
+                        t1-lbl := Text {
+                            text: ShazamState.auto-save-history ? "Bật" : "Tắt";
+                            color: ShazamState.auto-save-history ? #040405 : Theme.text-secondary;
+                            font-size: 10px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        t1-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { ShazamState.toggle-auto-save(); }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 22px;
+                    Text {
+                        text: "Thu gọn sau 6s khi nhận diện xong";
+                        color: Theme.text-secondary;
+                        font-size: 11px;
+                        font-weight: 500;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        height: 20px;
+                        width: t2-lbl.preferred-width + 18px;
+                        y: (parent.height - self.height) * 0.5;
+                        border-radius: 10px;
+                        background: ShazamState.auto-collapse-6s
+                            ? (t2-ta.has-hover ? #e4e4e7 : #ffffff)
+                            : (t2-ta.has-hover ? #ffffff24 : #ffffff14);
+
+                        t2-lbl := Text {
+                            text: ShazamState.auto-collapse-6s ? "Bật" : "Tắt";
+                            color: ShazamState.auto-collapse-6s ? #040405 : Theme.text-secondary;
+                            font-size: 10px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        t2-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { ShazamState.toggle-auto-collapse(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ─── SUBVIEW 4: MỞ NHANH & CHIA SẺ BÀI HÁT (dsv_4g #4 — isl_2) ───
+    if ShazamState.subview == 4: VerticalLayout {
+        spacing: 10px;
+        alignment: center;
+
+        HorizontalLayout {
+            height: 20px;
+            spacing: 8px;
+
+            Rectangle {
+                height: 20px;
+                width: qback-txt.preferred-width + 6px;
+                background: transparent;
+                qback-txt := Text {
+                    text: "← Mở nhanh & Chia sẻ";
+                    color: qback-ta.has-hover ? #ffffff : Theme.text-primary;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                qback-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { ShazamState.open-subview(1); }
+                }
+            }
+
+            Text {
+                text: ShazamState.artist != "" ? (ShazamState.title + " · " + ShazamState.artist) : ShazamState.title;
+                color: Theme.text-secondary;
+                font-size: 10px;
+                font-weight: 600;
+                horizontal-stretch: 1;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        Rectangle { height: 1px; background: #ffffff14; }
+
+        // 3 equal 36px platform pills (grid_8)
+        HorizontalLayout {
+            height: 36px;
+            spacing: 8px;
+
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 36px;
+                border-radius: 18px;
+                background: qs-sp.has-hover ? #e4e4e7 : #ffffff;
+                Text {
+                    text: "Spotify";
+                    color: #040405;
+                    font-size: 11px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                qs-sp := TouchArea { mouse-cursor: pointer; clicked => { ShazamState.open-spotify(); } }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 36px;
+                border-radius: 18px;
+                background: qs-yt.has-hover ? #ffffff24 : #ffffff14;
+                Text {
+                    text: "YouTube";
+                    color: Theme.text-primary;
+                    font-size: 11px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                qs-yt := TouchArea { mouse-cursor: pointer; clicked => { ShazamState.open-youtube(); } }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 36px;
+                border-radius: 18px;
+                background: qs-am.has-hover ? #ffffff24 : #ffffff14;
+                Text {
+                    text: "Apple Music";
+                    color: Theme.text-primary;
+                    font-size: 11px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                qs-am := TouchArea { mouse-cursor: pointer; clicked => { ShazamState.open-apple-music(); } }
+            }
+        }
+
+        // Copy box (cp_f)
+        Rectangle {
+            height: 36px;
+            border-radius: 12px;
+            background: cp-ta.has-hover ? #ffffff10 : #ffffff08;
+            border-width: 1px;
+            border-color: #ffffff14;
+
+            cp-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { ShazamState.copy-share-text(); }
+            }
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 8px;
+
+                Text {
+                    text: ShazamState.share-text;
+                    color: Theme.text-secondary;
+                    font-size: 11px;
+                    font-weight: 400;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                Text {
+                    text: ShazamState.share-copied ? "Đã chép" : "Sao chép";
+                    color: Theme.text-primary;
+                    font-size: 10px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // ─── SUBVIEW 1: CHI TIẾT BÀI HÁT & LỜI TRÍCH ĐOẠN (dsv_4g #1 — isl_u) ───
+    if ShazamState.subview == 1 || (ShazamState.subview == 0 && ShazamState.has-result && !ShazamState.listening && !ShazamState.matching): VerticalLayout {
+        spacing: 11px;
+
+        // Track Detail directly on island (mInfo_1)
+        HorizontalLayout {
+            spacing: 14px;
+
+            Rectangle {
+                width: 64px;
+                height: 64px;
+                border-radius: 14px;
+                background: @linear-gradient(135deg, #27272a 0%, #141417 100%);
+                border-width: 1px;
+                border-color: #ffffff24;
+                clip: true;
 
                 if ShazamState.has-cover: Image {
-                    width: 100%; height: 100%;
-                    source: ShazamState.cover; image-fit: cover;
+                    width: 100%;
+                    height: 100%;
+                    source: ShazamState.cover;
+                    image-fit: cover;
                 }
-                if !ShazamState.has-cover: Image { source: Icons.music; colorize: #38bdf8; width: 22px; height: 22px; image-fit: contain; }
+                if !ShazamState.has-cover: Image {
+                    width: 29px;
+                    height: 29px;
+                    source: Icons.music;
+                    colorize: #ffffff;
+                    image-fit: contain;
+                }
             }
 
             VerticalLayout {
@@ -202,245 +924,745 @@ export component ShazamExpanded inherits VerticalLayout {
                 alignment: center;
                 spacing: 3px;
 
+                HorizontalLayout {
+                    spacing: 6px;
+                    Rectangle {
+                        width: 5px;
+                        height: 5px;
+                        y: (parent.height - self.height) * 0.5;
+                        border-radius: 2.5px;
+                        background: #ffffff;
+                    }
+                    Text {
+                        text: "KHỚP 99% · SHAZAM";
+                        color: Theme.text-secondary;
+                        font-size: 10px;
+                        font-weight: 600;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+
                 Text {
                     text: ShazamState.title;
-                    color: #f8fafc; font-size: 13.5px; font-weight: 700; overflow: elide;
+                    color: Theme.text-primary;
+                    font-size: 17px;
+                    font-weight: 700;
+                    overflow: elide;
                 }
+
                 Text {
-                    text: ShazamState.genre != ""
-                        ? (ShazamState.artist + "  •  " + ShazamState.genre)
-                        : ShazamState.artist;
-                    color: #94a3b8; font-size: 11px; font-weight: 500; overflow: elide;
-                }
-
-                HorizontalLayout {
-                    height: 21px; spacing: 4px;
-
-                    Rectangle {
-                        width: 44px; height: 21px; border-radius: 6px;
-                        background: cp-ta.has-hover ? Theme.btn-hover : Theme.btn-bg;
-                        border-width: 1px; border-color: Theme.btn-border;
-                        Text { text: "Copy"; color: Theme.text-primary; font-size: 10px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
-                        cp-ta := TouchArea { mouse-cursor: pointer; clicked => { ShazamState.copy-result(); } }
-                    }
-
-                    Rectangle {
-                        width: 48px; height: 21px; border-radius: 6px;
-                        background: yt-ta.has-hover ? #dc262666 : #7f1d1d44;
-                        border-width: 1px; border-color: #f8717144;
-                        IconLabel { icon: Icons.external; text: "YT"; tint: #fecaca; font-size: 10px; font-weight: 650; }
-                        yt-ta := TouchArea { mouse-cursor: pointer; clicked => { ShazamState.open-youtube(); } }
-                    }
-
-                    Rectangle {
-                        width: 62px; height: 21px; border-radius: 6px;
-                        background: sp-ta.has-hover ? #15803d66 : #14532d44;
-                        border-width: 1px; border-color: #4ade8044;
-                        IconLabel { icon: Icons.external; text: "Spotify"; tint: #bbf7d0; font-size: 10px; font-weight: 650; }
-                        sp-ta := TouchArea { mouse-cursor: pointer; clicked => { ShazamState.open-spotify(); } }
-                    }
-
-                    Rectangle {
-                        width: 64px; height: 21px; border-radius: 6px;
-                        background: sh-ta.has-hover ? #0369a166 : #0c4a6e44;
-                        border-width: 1px; border-color: #38bdf844;
-                        IconLabel { icon: Icons.external; text: "Shazam"; tint: #bae6fd; font-size: 10px; font-weight: 650; }
-                        sh-ta := TouchArea { mouse-cursor: pointer; clicked => { ShazamState.open-shazam(); } }
-                    }
-
-                    Rectangle { horizontal-stretch: 1; }
+                    text: ShazamState.track-meta != "" ? ShazamState.track-meta : ShazamState.artist;
+                    color: Theme.text-secondary;
+                    font-size: 12px;
+                    font-weight: 400;
+                    overflow: elide;
                 }
             }
 
-            // Compact circular Shazam orb button on the right to start a fresh listen
-            Rectangle {
-                width: 40px; height: 40px;
-                y: (parent.height - self.height) * 0.5;
-                border-radius: 20px;
-                background: rescan-ta.has-hover
-                    ? @linear-gradient(135deg, #38bdf8 0%, #0284c7 100%)
-                    : @linear-gradient(135deg, #0ea5e9 0%, #0369a1 100%);
-                border-width: 1.5px;
-                border-color: rescan-ta.has-hover ? #bae6fdcc : #7dd3fc66;
+            // Back to radar / listen again
+            VerticalLayout {
+                alignment: start;
+                spacing: 4px;
 
-                ShazamEmblem {
-                    x: 8px; y: 8px; width: 24px; height: 24px;
-                    stroke: #f8fafc;
-                }
-                rescan-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { ShazamState.toggle-listen(); }
+                Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: 13px;
+                    background: back-rad-ta.has-hover ? #ffffff24 : #ffffff12;
+                    Image { width: 15.5px; height: 15.5px; source: Icons.audio-lines; colorize: Theme.text-primary; image-fit: contain; }
+                    back-rad-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { ShazamState.dismiss-status(); }
+                    }
                 }
             }
         }
 
-        // ── CENTER SHAZAM ORB VIEW (Idle, Listening with Beat Pulse + Ripples, Matching) ──
-        if !ShazamState.has-result || ShazamState.listening || ShazamState.matching: Rectangle {
-            width: 100%; height: 100%;
-            background: transparent;
+        // Lyrics Snippet card (lyr_j)
+        Rectangle {
+            border-radius: 12px;
+            background: #ffffff08;
+            border-width: 1px;
+            border-color: #ffffff12;
 
-            property <length> cx: self.width * 0.5;
-            property <length> cy: (self.height - 16px) * 0.5;
-            property <length> base-d: 44px;
-            property <length> orb-d: self.base-d * ShazamState.orb-scale;
+            VerticalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 4px;
 
-            // Ripple Ring 0 (expands outward ONLY while real audio is heard)
-            if ShazamState.ripple-a0 > 0.01: Rectangle {
-                property <length> d: parent.base-d + 76px * ShazamState.ripple-0;
-                x: parent.cx - self.d * 0.5;
-                y: parent.cy - self.d * 0.5;
-                width: self.d; height: self.d;
-                border-radius: self.d * 0.5;
-                background: transparent;
-                border-width: 1.8px;
-                border-color: #38bdf8;
-                opacity: ShazamState.ripple-a0;
+                Text {
+                    text: ShazamState.lyrics-time != ""
+                        ? ("ĐOẠN LỜI BÀI HÁT ĐANG PHÁT (" + ShazamState.lyrics-time + ")")
+                        : "ĐOẠN LỜI BÀI HÁT ĐANG PHÁT";
+                    color: Theme.text-muted;
+                    font-size: 9px;
+                    font-weight: 600;
+                }
+
+                Text {
+                    text: ShazamState.lyrics-snippet != ""
+                        ? ("\"" + ShazamState.lyrics-snippet + "\"")
+                        : ("\"" + ShazamState.title + (ShazamState.artist != "" ? (" — " + ShazamState.artist) : "") + "\"");
+                    color: Theme.text-primary;
+                    font-size: 11px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
             }
+        }
 
-            // Ripple Ring 1
-            if ShazamState.ripple-a1 > 0.01: Rectangle {
-                property <length> d: parent.base-d + 76px * ShazamState.ripple-1;
-                x: parent.cx - self.d * 0.5;
-                y: parent.cy - self.d * 0.5;
-                width: self.d; height: self.d;
-                border-radius: self.d * 0.5;
-                background: transparent;
-                border-width: 1.8px;
-                border-color: #38bdf8;
-                opacity: ShazamState.ripple-a1;
-            }
+        // Actions row (acts_m — 32px)
+        HorizontalLayout {
+            height: 32px;
+            spacing: 6px;
 
-            // Ripple Ring 2
-            if ShazamState.ripple-a2 > 0.01: Rectangle {
-                property <length> d: parent.base-d + 76px * ShazamState.ripple-2;
-                x: parent.cx - self.d * 0.5;
-                y: parent.cy - self.d * 0.5;
-                width: self.d; height: self.d;
-                border-radius: self.d * 0.5;
-                background: transparent;
-                border-width: 1.8px;
-                border-color: #38bdf8;
-                opacity: ShazamState.ripple-a2;
-            }
-
-            // Soft reactive ambient halo hugging the orb when hearing sound
-            if ShazamState.hearing-sound: Rectangle {
-                property <length> d: parent.orb-d + 10px;
-                x: parent.cx - self.d * 0.5;
-                y: parent.cy - self.d * 0.5;
-                width: self.d; height: self.d;
-                border-radius: self.d * 0.5;
-                background: #38bdf828;
-            }
-
-            // Core clickable Shazam Orb (bounces to music beat; sits completely still when silent)
             Rectangle {
-                x: parent.cx - parent.orb-d * 0.5;
-                y: parent.cy - parent.orb-d * 0.5;
-                width: parent.orb-d;
-                height: parent.orb-d;
-                border-radius: parent.orb-d * 0.5;
-                background: ShazamState.silent-hint
-                    ? (orb-ta.has-hover ? #334155 : #1e293b)
-                    : ((ShazamState.listening || ShazamState.matching)
-                        ? @linear-gradient(135deg, #38bdf8 0%, #0284c7 100%)
-                        : (orb-ta.has-hover
-                            ? @linear-gradient(135deg, #38bdf8 0%, #0284c7 100%)
-                            : @linear-gradient(135deg, #0ea5e9 0%, #0369a1 100%)));
-                border-width: 1.5px;
-                border-color: ShazamState.silent-hint
-                    ? #64748b88
-                    : ((ShazamState.listening || ShazamState.matching) ? #bae6fdcc : #7dd3fc77);
-
-                ShazamEmblem {
-                    property <length> icon-d: parent.width * 0.58;
-                    x: (parent.width - self.icon-d) * 0.5;
-                    y: (parent.height - self.icon-d) * 0.5;
-                    width: self.icon-d;
-                    height: self.icon-d;
-                    stroke: ShazamState.silent-hint ? #94a3b8 : #f8fafc;
+                height: 32px;
+                width: cp-lbl.preferred-width + 24px;
+                border-radius: 16px;
+                background: cpy-ta.has-hover ? #ffffff24 : #ffffff12;
+                cp-lbl := Text {
+                    text: ShazamState.share-copied ? "Đã chép" : "Copy tên";
+                    color: Theme.text-primary;
+                    font-size: 11px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
-
-                orb-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { ShazamState.toggle-listen(); }
-                }
+                cpy-ta := TouchArea { mouse-cursor: pointer; clicked => { ShazamState.copy-result(); } }
             }
 
-            // Status label centered underneath the orb
-            Text {
-                x: 10px;
-                y: parent.height - 19px;
-                width: parent.width - 20px;
-                height: 15px;
-                text: ShazamState.silent-hint
-                    ? "Waiting for sound..."
-                    : ShazamState.status;
-                color: ShazamState.silent-hint
-                    ? #94a3b8
-                    : ((ShazamState.listening || ShazamState.matching) ? #bae6fd : #cbd5e1);
-                font-size: 11px;
-                font-weight: 600;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-
-            // Ultra-thin progress indicator along bottom edge while active
-            if ShazamState.listening && !ShazamState.matching: Rectangle {
-                x: 0px;
-                y: parent.height - 2.5px;
-                width: parent.width;
-                height: 2.5px;
-                background: #ffffff12;
-
-                Rectangle {
-                    x: 0px; y: 0px;
-                    width: parent.width * clamp(ShazamState.progress, 0.04, 1.0);
-                    height: 100%;
-                    background: ShazamState.silent-hint ? #64748b : #38bdf8;
+            Rectangle {
+                height: 32px;
+                width: yt-lbl.preferred-width + 24px;
+                border-radius: 16px;
+                background: yt-ta.has-hover ? #ffffff24 : #ffffff12;
+                yt-lbl := Text {
+                    text: "YouTube";
+                    color: Theme.text-primary;
+                    font-size: 11px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
+                yt-ta := TouchArea { mouse-cursor: pointer; clicked => { ShazamState.open-youtube(); } }
             }
-            if ShazamState.matching: LoadingBar {
-                x: 0px;
-                y: parent.height - 3px;
-                width: parent.width;
-                bar-height: 3px;
-                active: true;
-                bar-color: #38bdf8;
+
+            Rectangle {
+                height: 32px;
+                width: sh-lbl.preferred-width + 20px;
+                border-radius: 16px;
+                background: sh-ta.has-hover ? #ffffff24 : #ffffff12;
+                sh-lbl := Text {
+                    text: "Chia sẻ";
+                    color: Theme.text-primary;
+                    font-size: 11px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                sh-ta := TouchArea { mouse-cursor: pointer; clicked => { ShazamState.open-subview(4); } }
+            }
+
+            Rectangle {
+                height: 32px;
+                horizontal-stretch: 1;
+                border-radius: 16px;
+                background: sp-ta.has-hover ? #e4e4e7 : #ffffff;
+                Text {
+                    text: "Mở trên Spotify";
+                    color: #040405;
+                    font-size: 11px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                sp-ta := TouchArea { mouse-cursor: pointer; clicked => { ShazamState.open-spotify(); } }
             }
         }
     }
 
-    // Row 3: Compact Recent History strip (only if history exists)
-    if ShazamState.hist-0 != "": HorizontalLayout {
-        height: 20px;
-        spacing: 5px;
-
-        Text { text: "Recent:"; color: #64748b; font-size: 10.5px; font-weight: 600; vertical-alignment: center; }
+    // ─── ASYNC STATE 1: MATCHING FINGERPRINT (asSec_b3 #1 — exp_72) ───
+    if ShazamState.subview == 0 && ShazamState.matching && !ShazamState.listening: VerticalLayout {
+        alignment: center;
+        spacing: 10px;
 
         Rectangle {
-            horizontal-stretch: 1; height: 20px; border-radius: 5px;
-            background: h0-ta.has-hover ? Theme.chip-hover : Theme.chip-bg;
-            border-width: 1px; border-color: Theme.chip-border;
-            Text { x: 6px; width: parent.width - 12px; text: ShazamState.hist-0; color: Theme.text-secondary; font-size: 10.5px; vertical-alignment: center; overflow: elide; }
-            h0-ta := TouchArea { enabled: !ShazamState.listening && !ShazamState.matching; mouse-cursor: self.enabled ? pointer : default; clicked => { ShazamState.select-history(0); } }
+            border-radius: root.card-radius == 6px ? 6px : 16px;
+            background: #ffffff0d;
+            border-width: 1px;
+            border-color: #ffffff1a;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 14px;
+                padding-bottom: 14px;
+                spacing: 10px;
+
+                Image {
+                    width: 21px;
+                    height: 21px;
+                    y: (parent.height - self.height) * 0.5;
+                    source: Icons.loader-2;
+                    colorize: #ffffff;
+                    image-fit: contain;
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text {
+                        text: "Đang đối chiếu dấu vân tay âm thanh...";
+                        color: Theme.text-primary;
+                        font-size: 12px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: (ShazamState.source == 0 ? "WASAPI Loopback" : "Microphone")
+                            + " · Còn ~" + max(1, ShazamState.remaining-secs) + " giây";
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                        font-weight: 400;
+                        overflow: elide;
+                    }
+                }
+
+                Rectangle {
+                    height: 24px;
+                    width: mcan-lbl.preferred-width + 20px;
+                    y: (parent.height - self.height) * 0.5;
+                    border-radius: 12px;
+                    background: mcan-ta.has-hover ? #ffffff24 : #ffffff14;
+                    mcan-lbl := Text {
+                        text: "Hủy";
+                        color: Theme.text-primary;
+                        font-size: 10px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    mcan-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { ShazamState.stop-listen(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // ─── ASYNC STATES 3 & 4: NOT FOUND / ERROR (asSec_b3 #3 & #4) ───
+    if ShazamState.subview == 0 && !ShazamState.listening && !ShazamState.matching && !ShazamState.has-result && (ShazamState.not-found || ShazamState.has-error): VerticalLayout {
+        alignment: center;
+        spacing: 10px;
+
+        Rectangle {
+            border-radius: root.card-radius == 6px ? 6px : 16px;
+            background: ShazamState.has-error ? #ffffff0a : #ffffff0d;
+            border-width: ShazamState.has-error ? 0px : 1px;
+            border-color: #ffffff1a;
+            clip: true;
+
+            if ShazamState.has-error: ShazamDashedBorder {
+                width: 100%;
+                height: 100%;
+                stroke-col: #ffffff33;
+            }
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 14px;
+                padding-bottom: 14px;
+                spacing: 10px;
+
+                Image {
+                    width: 21px;
+                    height: 21px;
+                    y: (parent.height - self.height) * 0.5;
+                    source: ShazamState.has-error ? Icons.wifi-off : Icons.search-x;
+                    colorize: ShazamState.has-error ? #ffffff : Theme.text-secondary;
+                    image-fit: contain;
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text {
+                        text: ShazamState.error-title;
+                        color: Theme.text-primary;
+                        font-size: 12px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: ShazamState.error-detail;
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                        font-weight: 400;
+                        overflow: elide;
+                    }
+                }
+
+                Rectangle {
+                    height: 26px;
+                    width: ret-lbl.preferred-width + 24px;
+                    y: (parent.height - self.height) * 0.5;
+                    border-radius: 13px;
+                    background: ret-ta.has-hover ? #e4e4e7 : #ffffff;
+                    ret-lbl := Text {
+                        text: ShazamState.has-error ? "Thử lại" : "Nghe lại";
+                        color: #040405;
+                        font-size: 10px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    ret-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { ShazamState.toggle-listen(); }
+                    }
+                }
+            }
         }
 
-        if ShazamState.hist-1 != "": Rectangle {
-            horizontal-stretch: 1; height: 20px; border-radius: 5px;
-            background: h1-ta.has-hover ? Theme.chip-hover : Theme.chip-bg;
-            border-width: 1px; border-color: Theme.chip-border;
-            Text { x: 6px; width: parent.width - 12px; text: ShazamState.hist-1; color: Theme.text-secondary; font-size: 10.5px; vertical-alignment: center; overflow: elide; }
-            h1-ta := TouchArea { enabled: !ShazamState.listening && !ShazamState.matching; mouse-cursor: self.enabled ? pointer : default; clicked => { ShazamState.select-history(1); } }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+
+            if ShazamState.has-error: Rectangle {
+                height: 22px;
+                width: src-lnk.preferred-width + 20px;
+                border-radius: 11px;
+                background: srcl-ta.has-hover ? #ffffff1c : #ffffff0d;
+                src-lnk := Text {
+                    text: "Nguồn âm thanh";
+                    color: Theme.text-secondary;
+                    font-size: 10px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                srcl-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { ShazamState.open-subview(3); }
+                }
+            }
+
+            Rectangle {
+                height: 22px;
+                width: 78px;
+                border-radius: 11px;
+                background: dis-ta.has-hover ? #ffffff1c : #ffffff0d;
+                Text {
+                    text: "Quay lại";
+                    color: Theme.text-secondary;
+                    font-size: 10px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                dis-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { ShazamState.dismiss-status(); }
+                }
+            }
+        }
+    }
+
+    // ─── MAIN STATE: LISTENING RADAR + SOURCE/RECENT + ACTIONS (sr_9b / shzVar_1) ───
+    if ShazamState.subview == 0 && (ShazamState.listening || (!ShazamState.matching && !ShazamState.has-result && !ShazamState.not-found && !ShazamState.has-error)): VerticalLayout {
+        spacing: 11px;
+
+        // 1. Listening Radar Card (rad_57 — 92px)
+        Rectangle {
+            height: 92px;
+            border-radius: root.card-radius == 6px ? 6px : 16px;
+            background: #ffffff0d;
+            border-width: 1px;
+            border-color: ShazamState.listening ? #ffffff24 : #ffffff14;
+            clip: true;
+
+            HorizontalLayout {
+                padding: 14px;
+                spacing: 14px;
+
+                // Concentric Rings (64 / 48 / 34px)
+                Rectangle {
+                    width: 64px;
+                    height: 64px;
+                    y: (parent.height - self.height) * 0.5;
+                    background: transparent;
+
+                    if ShazamState.ripple-a0 > 0.01: Rectangle {
+                        property <length> d: 34px + 30px * ShazamState.ripple-0;
+                        x: (parent.width - self.d) * 0.5;
+                        y: (parent.height - self.d) * 0.5;
+                        width: self.d;
+                        height: self.d;
+                        border-radius: self.d * 0.5;
+                        background: transparent;
+                        border-width: 1.2px;
+                        border-color: #ffffff;
+                        opacity: ShazamState.ripple-a0;
+                    }
+                    if ShazamState.ripple-a1 > 0.01: Rectangle {
+                        property <length> d: 34px + 30px * ShazamState.ripple-1;
+                        x: (parent.width - self.d) * 0.5;
+                        y: (parent.height - self.d) * 0.5;
+                        width: self.d;
+                        height: self.d;
+                        border-radius: self.d * 0.5;
+                        background: transparent;
+                        border-width: 1.2px;
+                        border-color: #ffffff;
+                        opacity: ShazamState.ripple-a1;
+                    }
+                    if ShazamState.ripple-a2 > 0.01: Rectangle {
+                        property <length> d: 34px + 30px * ShazamState.ripple-2;
+                        x: (parent.width - self.d) * 0.5;
+                        y: (parent.height - self.d) * 0.5;
+                        width: self.d;
+                        height: self.d;
+                        border-radius: self.d * 0.5;
+                        background: transparent;
+                        border-width: 1.2px;
+                        border-color: #ffffff;
+                        opacity: ShazamState.ripple-a2;
+                    }
+
+                    // Outer Ring (64×64)
+                    Rectangle {
+                        width: 64px;
+                        height: 64px;
+                        border-radius: 32px;
+                        background: #ffffff0d;
+                        border-width: 1px;
+                        border-color: #ffffff24;
+                    }
+
+                    // Mid Ring (48×48)
+                    Rectangle {
+                        x: 8px;
+                        y: 8px;
+                        width: 48px;
+                        height: 48px;
+                        border-radius: 24px;
+                        background: #ffffff1a;
+                    }
+
+                    // Core White Orb (34×34)
+                    Rectangle {
+                        property <length> core-d: 34px * clamp(ShazamState.orb-scale, 1.0, 1.24);
+                        x: (parent.width - self.core-d) * 0.5;
+                        y: (parent.height - self.core-d) * 0.5;
+                        width: self.core-d;
+                        height: self.core-d;
+                        border-radius: self.core-d * 0.5;
+                        background: orb-ta.has-hover ? #e4e4e7 : #ffffff;
+
+                        Image {
+                            width: 20px;
+                            height: 20px;
+                            source: Icons.audio-lines;
+                            colorize: #040405;
+                            image-fit: contain;
+                        }
+
+                        orb-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { ShazamState.toggle-listen(); }
+                        }
+                    }
+                }
+
+                // Meta
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 4px;
+
+                    Text {
+                        text: ShazamState.silent-hint
+                            ? "Đang chờ âm thanh..."
+                            : (ShazamState.listening ? "Đang lắng nghe âm thanh..." : "Sẵn sàng nhận diện nhạc");
+                        color: Theme.text-primary;
+                        font-size: 14px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: ShazamState.source == 0
+                            ? "WASAPI Loopback · Phân tích vân tay âm thanh"
+                            : "Microphone · Phân tích vân tay âm thanh";
+                        color: Theme.text-secondary;
+                        font-size: 11px;
+                        font-weight: 400;
+                        overflow: elide;
+                    }
+                }
+
+                // 6-bar Waveform (wv_5f)
+                ShazamWave6 {
+                    width: 28px;
+                    height: 28px;
+                    y: (parent.height - self.height) * 0.5;
+                    bar-color: (ShazamState.listening && !ShazamState.hearing-sound) ? #71717a : #ffffff;
+                    max-h: 22px;
+                    w0: ShazamState.wave-0;
+                    w1: ShazamState.wave-1;
+                    w2: ShazamState.wave-2;
+                    w3: ShazamState.wave-3;
+                    w4: ShazamState.wave-4;
+                    w5: ShazamState.wave-5;
+                }
+            }
         }
 
-        if ShazamState.hist-2 != "": Rectangle {
-            horizontal-stretch: 1; height: 20px; border-radius: 5px;
-            background: h2-ta.has-hover ? Theme.chip-hover : Theme.chip-bg;
-            border-width: 1px; border-color: Theme.chip-border;
-            Text { x: 6px; width: parent.width - 12px; text: ShazamState.hist-2; color: Theme.text-secondary; font-size: 10.5px; vertical-alignment: center; overflow: elide; }
-            h2-ta := TouchArea { enabled: !ShazamState.listening && !ShazamState.matching; mouse-cursor: self.enabled ? pointer : default; clicked => { ShazamState.select-history(2); } }
+        // 2. Row · Nguồn & Lịch sử (row_5m — 2 equal 14px-radius cards)
+        HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 10px;
+
+            // Left Card: Nguồn âm thanh (src_5n)
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: root.card-radius == 6px ? 6px : 14px;
+                background: #ffffff0d;
+                border-width: 1px;
+                border-color: #ffffff12;
+
+                VerticalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 7px;
+
+                    HorizontalLayout {
+                        height: 14px;
+                        Text {
+                            text: "NGUỒN ÂM THANH";
+                            color: Theme.text-secondary;
+                            font-size: 10px;
+                            font-weight: 600;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        Rectangle {
+                            width: 18px;
+                            height: 16px;
+                            border-radius: 6px;
+                            background: src-cfg-ta.has-hover ? #ffffff1f : transparent;
+                            Image {
+                                width: 13.5px;
+                                height: 13.5px;
+                                source: Icons.sliders;
+                                colorize: src-cfg-ta.has-hover ? #ffffff : Theme.text-muted;
+                                image-fit: contain;
+                            }
+                            src-cfg-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { ShazamState.open-subview(3); }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 5px;
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 25px;
+                            border-radius: 12.5px;
+                            background: ShazamState.source == 0 ? #ffffff1f : (s0-ta.has-hover ? #ffffff14 : #ffffff0a);
+                            border-width: 1px;
+                            border-color: ShazamState.source == 0 ? #ffffff2e : #ffffff12;
+                            Text {
+                                text: "Âm thanh PC";
+                                color: ShazamState.source == 0 ? Theme.text-primary : Theme.text-muted;
+                                font-size: 10px;
+                                font-weight: ShazamState.source == 0 ? 600 : 500;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            s0-ta := TouchArea {
+                                enabled: !ShazamState.listening;
+                                mouse-cursor: pointer;
+                                clicked => { ShazamState.set-source(0); }
+                            }
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 25px;
+                            border-radius: 12.5px;
+                            background: ShazamState.source == 1 ? #ffffff1f : (s1-ta.has-hover ? #ffffff14 : #ffffff0a);
+                            border-width: 1px;
+                            border-color: ShazamState.source == 1 ? #ffffff2e : #ffffff12;
+                            Text {
+                                text: "Micro";
+                                color: ShazamState.source == 1 ? Theme.text-primary : Theme.text-muted;
+                                font-size: 10px;
+                                font-weight: ShazamState.source == 1 ? 600 : 500;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            s1-ta := TouchArea {
+                                enabled: !ShazamState.listening;
+                                mouse-cursor: pointer;
+                                clicked => { ShazamState.set-source(1); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Right Card: Nhận diện gần đây (hist_62)
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: root.card-radius == 6px ? 6px : 14px;
+                background: #ffffff0d;
+                border-width: 1px;
+                border-color: #ffffff12;
+
+                VerticalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 4px;
+
+                    Text {
+                        text: "NHẬN DIỆN GẦN ĐÂY";
+                        color: Theme.text-secondary;
+                        font-size: 10px;
+                        font-weight: 600;
+                    }
+
+                    if ShazamState.hist-0 != "": Rectangle {
+                        height: 16px;
+                        background: transparent;
+                        Text {
+                            text: ShazamState.hist-0;
+                            color: rh0-ta.has-hover ? #ffffff : Theme.text-primary;
+                            font-size: 11px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        rh0-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { ShazamState.select-history(0); }
+                        }
+                    }
+
+                    if ShazamState.hist-1 != "": Rectangle {
+                        height: 14px;
+                        background: transparent;
+                        Text {
+                            text: ShazamState.hist-1;
+                            color: rh1-ta.has-hover ? Theme.text-secondary : Theme.text-muted;
+                            font-size: 10px;
+                            font-weight: 400;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        rh1-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { ShazamState.select-history(1); }
+                        }
+                    }
+
+                    if ShazamState.hist-0 == "": Text {
+                        text: "Chưa có bài hát nào";
+                        color: Theme.text-muted;
+                        font-size: 10.5px;
+                        font-weight: 400;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+
+        // 3. Actions Row (act_66 — 32px)
+        HorizontalLayout {
+            height: 32px;
+            spacing: 8px;
+
+            Rectangle {
+                height: 32px;
+                width: h-row.preferred-width;
+                border-radius: 16px;
+                background: hbtn-ta.has-hover ? #ffffff1f : #ffffff12;
+
+                h-row := HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 5px;
+                    alignment: center;
+                    Image { width: 14.5px; height: 14.5px; y: (parent.height - self.height) * 0.5; source: Icons.clock; colorize: Theme.text-primary; image-fit: contain; }
+                    Text { text: "Lịch sử"; color: Theme.text-primary; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                }
+                hbtn-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { ShazamState.open-subview(2); }
+                }
+            }
+
+            Rectangle {
+                height: 32px;
+                width: stp-row.preferred-width;
+                border-radius: 16px;
+                background: ShazamState.listening
+                    ? (stp-ta.has-hover ? #ffffff1f : #ffffff12)
+                    : #ffffff0a;
+                opacity: ShazamState.listening ? 1.0 : 0.45;
+
+                stp-row := HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 5px;
+                    alignment: center;
+                    Image { width: 13.5px; height: 13.5px; y: (parent.height - self.height) * 0.5; source: Icons.square; colorize: Theme.text-primary; image-fit: contain; }
+                    Text { text: "Dừng nghe"; color: Theme.text-primary; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                }
+                stp-ta := TouchArea {
+                    enabled: ShazamState.listening;
+                    mouse-cursor: pointer;
+                    clicked => { ShazamState.stop-listen(); }
+                }
+            }
+
+            Rectangle {
+                height: 32px;
+                horizontal-stretch: 1;
+                border-radius: 16px;
+                background: go-ta.has-hover ? #e4e4e7 : #ffffff;
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: center;
+                    Image { width: 15.5px; height: 15.5px; y: (parent.height - self.height) * 0.5; source: Icons.audio-lines; colorize: #040405; image-fit: contain; }
+                    Text {
+                        text: ShazamState.listening ? "Đang nghe..." : "Nghe & Nhận diện";
+                        color: #040405;
+                        font-size: 11px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+                go-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { ShazamState.toggle-listen(); }
+                }
+            }
         }
     }
 }

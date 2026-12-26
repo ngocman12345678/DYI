@@ -1,349 +1,1497 @@
-import { Icons, IconLabel } from "shared/icons.slint";
+import { Icons } from "shared/icons.slint";
 import { Theme } from "shared/theme.slint";
-import { MiniChip, LoadingBar, LoadingDots } from "shared/components.slint";
+import { LoadingBar, LoadingDots } from "shared/components.slint";
+import { TorrentFileRowModel } from "manager.slint";
 
 export global TorrentState {
+    in-out property <int> subview: 0; // 0=Main/Async, 1=AddMagnet+Files, 2=Bandwidth+Storage
+
     in property <bool> tools-ok: false;
     in property <bool> installing: false;
     in property <bool> active: false;
     in property <int> active-count: 0;
+    in property <int> seed-count: 0;
+    in property <string> agg-pct-text: "0%";
     in property <int> total-count: 0;
     in property <int> selected-index: 0;
-    in property <string> status: "Paste Magnet/URL or pick .torrent file";
+    in property <string> total-dl-speed: "0 B/s";
+    in property <string> total-ul-speed: "0 B/s";
+    in property <string> status: "Dán link Magnet hoặc kéo thả tệp .torrent";
 
+    // Selected task summary
     in property <bool> has-task: false;
+    in property <string> task-gid: "";
     in property <string> task-name: "";
-    in property <string> task-status: ""; // active | paused | waiting | complete | error
+    in property <string> task-status: ""; // active | seeding | paused | waiting | complete | error
+    in property <bool> task-is-seeding: false;
+    in property <string> task-share-ratio-text: "0.00";
     in property <float> task-progress: 0.0;
     in property <string> task-pct-text: "0%";
     in property <string> task-speed: "0 B/s";
+    in property <string> task-up-speed: "0 B/s";
     in property <string> task-size: "0 B";
+    in property <string> task-total-size: "0 B";
     in property <string> task-peers: "";
     in property <string> task-eta: "--";
+    in property <string> task-error-title: "";
+    in property <string> task-error-detail: "";
+    in property <string> task-error-badge: "";
+
+    // Top 2 simultaneous torrent cards (matches torVar_1 ti_7c + ti_7o)
+    in property <bool> has-t0: false;
+    in property <string> t0-gid: "";
+    in property <string> t0-name: "";
+    in property <string> t0-status: "";
+    in property <float> t0-progress: 0.0;
+    in property <string> t0-pct: "0%";
+    in property <string> t0-meta: "";
+
+    in property <bool> has-t1: false;
+    in property <string> t1-gid: "";
+    in property <string> t1-name: "";
+    in property <string> t1-status: "";
+    in property <float> t1-progress: 0.0;
+    in property <string> t1-pct: "0%";
+    in property <string> t1-meta: "";
+
+    // In-island Add Magnet & File Checklist (dsv08_1c Subview 1 + asSec_dp #1)
+    in-out property <string> magnet-input: "";
+    in property <bool> pending-active: false;
+    in property <bool> pending-loading-meta: false;
+    in property <string> pending-name: "";
+    in property <int> pending-meta-peers: 0;
+    in property <string> pending-hash-line: "";
+    in property <string> pending-save-dir: "";
+    in property <int> pending-selected-count: 0;
+    in property <string> pending-selected-size: "0 B";
+    in property <[TorrentFileRowModel]> pending-files: [];
+
+    // In-island Bandwidth & Storage Settings (dsv08_1c Subview 2)
+    in property <string> dl-limit-text: "Không giới hạn";
+    in property <string> ul-limit-text: "5.0 MB/s";
+    in property <string> default-save-dir: "";
+    in-out property <bool> auto-stop-seed: true;
+    in property <string> bt-port-text: "DHT · Port 6881";
 
     callback install-tools();
     callback paste-magnet();
+    callback submit-magnet(string);
     callback pick-torrent();
+    callback pick-save-dir();
+    callback toggle-pending-file(int);
+    callback confirm-pending();
+    callback quick-start-pending();
+    callback cancel-pending();
     callback toggle-pause();
+    callback toggle-pause-gid(string);
+    callback stop-seed-gid(string);
+    callback retry-gid(string);
+    callback remove-gid(string);
+    callback toggle-pause-all();
     callback remove-task();
     callback prev-task();
     callback next-task();
     callback open-folder();
     callback open-manager();
+    callback cycle-dl-limit();
+    callback cycle-ul-limit();
+    callback pick-default-save-dir();
+    callback toggle-auto-stop-seed();
 }
 
+// ─── DASHED ERROR BORDER (matches asSec_dp #4 exp_ar strokeDash: [4, 3]) ───
+component TorrentDashedBorder inherits Path {
+    in property <color> stroke-col: #ffffff33;
+
+    viewbox-x: 0;
+    viewbox-y: 0;
+    viewbox-width: 424;
+    viewbox-height: 76;
+    stroke: root.stroke-col;
+    stroke-width: 1px;
+    fill: transparent;
+
+    MoveTo { x: 0.5; y: 12; } QuadraticTo { control-x: 0.5; control-y: 0.5; x: 12; y: 0.5; }
+    MoveTo { x: 412; y: 0.5; } QuadraticTo { control-x: 423.5; control-y: 0.5; x: 423.5; y: 12; }
+    MoveTo { x: 423.5; y: 64; } QuadraticTo { control-x: 423.5; control-y: 75.5; x: 412; y: 75.5; }
+    MoveTo { x: 12; y: 75.5; } QuadraticTo { control-x: 0.5; control-y: 75.5; x: 0.5; y: 64; }
+
+    MoveTo { x: 16; y: 0.5; } LineTo { x: 24; y: 0.5; }
+    MoveTo { x: 30; y: 0.5; } LineTo { x: 38; y: 0.5; }
+    MoveTo { x: 44; y: 0.5; } LineTo { x: 52; y: 0.5; }
+    MoveTo { x: 58; y: 0.5; } LineTo { x: 66; y: 0.5; }
+    MoveTo { x: 72; y: 0.5; } LineTo { x: 80; y: 0.5; }
+    MoveTo { x: 86; y: 0.5; } LineTo { x: 94; y: 0.5; }
+    MoveTo { x: 100; y: 0.5; } LineTo { x: 108; y: 0.5; }
+    MoveTo { x: 114; y: 0.5; } LineTo { x: 122; y: 0.5; }
+    MoveTo { x: 128; y: 0.5; } LineTo { x: 136; y: 0.5; }
+    MoveTo { x: 142; y: 0.5; } LineTo { x: 150; y: 0.5; }
+    MoveTo { x: 156; y: 0.5; } LineTo { x: 164; y: 0.5; }
+    MoveTo { x: 170; y: 0.5; } LineTo { x: 178; y: 0.5; }
+    MoveTo { x: 184; y: 0.5; } LineTo { x: 192; y: 0.5; }
+    MoveTo { x: 198; y: 0.5; } LineTo { x: 206; y: 0.5; }
+    MoveTo { x: 212; y: 0.5; } LineTo { x: 220; y: 0.5; }
+    MoveTo { x: 226; y: 0.5; } LineTo { x: 234; y: 0.5; }
+    MoveTo { x: 240; y: 0.5; } LineTo { x: 248; y: 0.5; }
+    MoveTo { x: 254; y: 0.5; } LineTo { x: 262; y: 0.5; }
+    MoveTo { x: 268; y: 0.5; } LineTo { x: 276; y: 0.5; }
+    MoveTo { x: 282; y: 0.5; } LineTo { x: 290; y: 0.5; }
+    MoveTo { x: 296; y: 0.5; } LineTo { x: 304; y: 0.5; }
+    MoveTo { x: 310; y: 0.5; } LineTo { x: 318; y: 0.5; }
+    MoveTo { x: 324; y: 0.5; } LineTo { x: 332; y: 0.5; }
+    MoveTo { x: 338; y: 0.5; } LineTo { x: 346; y: 0.5; }
+    MoveTo { x: 352; y: 0.5; } LineTo { x: 360; y: 0.5; }
+    MoveTo { x: 366; y: 0.5; } LineTo { x: 374; y: 0.5; }
+    MoveTo { x: 380; y: 0.5; } LineTo { x: 388; y: 0.5; }
+    MoveTo { x: 394; y: 0.5; } LineTo { x: 406; y: 0.5; }
+
+    MoveTo { x: 16; y: 75.5; } LineTo { x: 24; y: 75.5; }
+    MoveTo { x: 30; y: 75.5; } LineTo { x: 38; y: 75.5; }
+    MoveTo { x: 44; y: 75.5; } LineTo { x: 52; y: 75.5; }
+    MoveTo { x: 58; y: 75.5; } LineTo { x: 66; y: 75.5; }
+    MoveTo { x: 72; y: 75.5; } LineTo { x: 80; y: 75.5; }
+    MoveTo { x: 86; y: 75.5; } LineTo { x: 94; y: 75.5; }
+    MoveTo { x: 100; y: 75.5; } LineTo { x: 108; y: 75.5; }
+    MoveTo { x: 114; y: 75.5; } LineTo { x: 122; y: 75.5; }
+    MoveTo { x: 128; y: 75.5; } LineTo { x: 136; y: 75.5; }
+    MoveTo { x: 142; y: 75.5; } LineTo { x: 150; y: 75.5; }
+    MoveTo { x: 156; y: 75.5; } LineTo { x: 164; y: 75.5; }
+    MoveTo { x: 170; y: 75.5; } LineTo { x: 178; y: 75.5; }
+    MoveTo { x: 184; y: 75.5; } LineTo { x: 192; y: 75.5; }
+    MoveTo { x: 198; y: 75.5; } LineTo { x: 206; y: 75.5; }
+    MoveTo { x: 212; y: 75.5; } LineTo { x: 220; y: 75.5; }
+    MoveTo { x: 226; y: 75.5; } LineTo { x: 234; y: 75.5; }
+    MoveTo { x: 240; y: 75.5; } LineTo { x: 248; y: 75.5; }
+    MoveTo { x: 254; y: 75.5; } LineTo { x: 262; y: 75.5; }
+    MoveTo { x: 268; y: 75.5; } LineTo { x: 276; y: 75.5; }
+    MoveTo { x: 282; y: 75.5; } LineTo { x: 290; y: 75.5; }
+    MoveTo { x: 296; y: 75.5; } LineTo { x: 304; y: 75.5; }
+    MoveTo { x: 310; y: 75.5; } LineTo { x: 318; y: 75.5; }
+    MoveTo { x: 324; y: 75.5; } LineTo { x: 332; y: 75.5; }
+    MoveTo { x: 338; y: 75.5; } LineTo { x: 346; y: 75.5; }
+    MoveTo { x: 352; y: 75.5; } LineTo { x: 360; y: 75.5; }
+    MoveTo { x: 366; y: 75.5; } LineTo { x: 374; y: 75.5; }
+    MoveTo { x: 380; y: 75.5; } LineTo { x: 388; y: 75.5; }
+    MoveTo { x: 394; y: 75.5; } LineTo { x: 406; y: 75.5; }
+
+    MoveTo { x: 0.5; y: 17; } LineTo { x: 0.5; y: 26; }
+    MoveTo { x: 0.5; y: 33; } LineTo { x: 0.5; y: 42; }
+    MoveTo { x: 0.5; y: 49; } LineTo { x: 0.5; y: 59; }
+
+    MoveTo { x: 423.5; y: 17; } LineTo { x: 423.5; y: 26; }
+    MoveTo { x: 423.5; y: 33; } LineTo { x: 423.5; y: 42; }
+    MoveTo { x: 423.5; y: 49; } LineTo { x: 423.5; y: 59; }
+}
+
+// ─── INDIVIDUAL TORRENT ITEM CARD (matches torVar_1 ti_7c / ti_7o) ───
+component TorrentItemCard inherits Rectangle {
+    in property <string> gid;
+    in property <string> name;
+    in property <string> status;
+    in property <float> progress;
+    in property <string> pct-text;
+    in property <string> meta-text;
+    in property <length> card-radius: 12px;
+
+    height: 64px;
+    border-radius: root.card-radius == 6px ? 6px : 12px;
+    background: #ffffff0d;
+    border-width: 1px;
+    border-color: root.status == "error" ? #ffffff33 : #ffffff12;
+
+    VerticalLayout {
+        padding-left: 11px;
+        padding-right: 11px;
+        padding-top: 9px;
+        padding-bottom: 9px;
+        spacing: 6px;
+
+        // Top row: Name | Percent
+        HorizontalLayout {
+            spacing: 8px;
+
+            if root.status == "error": Image {
+                width: 14.5px;
+                height: 14.5px;
+                y: (parent.height - self.height) * 0.5;
+                source: Icons.alert-triangle;
+                colorize: #ffffff;
+                image-fit: contain;
+            }
+
+            Text {
+                min-width: 0px;
+                horizontal-stretch: 1;
+                text: root.name;
+                color: Theme.text-primary;
+                font-size: 11px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.status == "error" ? "Lỗi" : (root.status == "seeding" ? "Seeding" : root.pct-text);
+                color: Theme.text-primary;
+                font-size: 11px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+
+        // 4px white progress track
+        Rectangle {
+            height: 4px;
+            border-radius: 2px;
+            background: #ffffff1f;
+            clip: true;
+
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: parent.width * clamp(root.progress, 0.0, 1.0);
+                height: 100%;
+                border-radius: 2px;
+                background: root.status == "paused" ? #a1a1aa : #ffffff;
+            }
+        }
+
+        // Bottom row: Telemetry | Per-card action pill
+        HorizontalLayout {
+            spacing: 6px;
+
+            Text {
+                min-width: 0px;
+                horizontal-stretch: 1;
+                text: root.meta-text;
+                color: Theme.text-muted;
+                font-size: 9px;
+                font-weight: 400;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            if root.status == "active" || root.status == "paused" || root.status == "waiting": Rectangle {
+                height: 18px;
+                width: pp-lbl.preferred-width + 16px;
+                border-radius: 9px;
+                background: pp-ta.has-hover ? #ffffff24 : #ffffff14;
+                pp-lbl := Text {
+                    text: root.status == "active" ? "Tạm dừng" : "Tiếp tục";
+                    color: Theme.text-secondary;
+                    font-size: 9px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                pp-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { TorrentState.toggle-pause-gid(root.gid); }
+                }
+            }
+
+            if root.status == "seeding": Rectangle {
+                height: 18px;
+                width: ss-lbl.preferred-width + 16px;
+                border-radius: 9px;
+                background: ss-ta.has-hover ? #ffffff24 : #ffffff14;
+                ss-lbl := Text {
+                    text: "Dừng Seed";
+                    color: Theme.text-secondary;
+                    font-size: 9px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                ss-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { TorrentState.stop-seed-gid(root.gid); }
+                }
+            }
+
+            if root.status == "error": Rectangle {
+                height: 18px;
+                width: rt-lbl.preferred-width + 16px;
+                border-radius: 9px;
+                background: rt-ta.has-hover ? #e4e4e7 : #ffffff;
+                rt-lbl := Text {
+                    text: "Thử lại";
+                    color: #040405;
+                    font-size: 9px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                rt-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { TorrentState.retry-gid(root.gid); }
+                }
+            }
+
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                background: rm-ta.has-hover ? #ffffff24 : #ffffff14;
+                Image { width: 11.5px; height: 11.5px; source: Icons.close; colorize: Theme.text-secondary; image-fit: contain; }
+                rm-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { TorrentState.remove-gid(root.gid); }
+                }
+            }
+        }
+    }
+}
+
+// ─── COLLAPSED STRIP (320 × 38 px — matches torVar_1 col_6 & 4 async states in asSec_dp) ───
 export component TorrentCollapsed inherits HorizontalLayout {
     in property <float> split-left: 0.0;
     in property <float> split-right: 0.0;
 
     spacing: 8px;
 
-    if root.split-left < 0.4: Rectangle {
-        width: 8px; height: 8px;
+    if root.split-left < 0.4: Image {
+        width: TorrentState.active ? 17.5px : 16.5px;
+        height: TorrentState.active ? 17.5px : 16.5px;
         y: (parent.height - self.height) * 0.5;
-        border-radius: 4px;
-        background: TorrentState.active
-            ? #10b981
-            : (TorrentState.task-status == "paused" ? #f59e0b
-            : (TorrentState.task-status == "complete" ? #38bdf8 : #64748b));
+        source: (!TorrentState.tools-ok && !TorrentState.installing) || TorrentState.task-status == "error"
+            ? Icons.alert-triangle
+            : (TorrentState.pending-loading-meta || TorrentState.installing
+                ? Icons.loader-2
+                : (TorrentState.task-status == "complete" || TorrentState.task-status == "seeding"
+                    ? Icons.check
+                    : Icons.download));
+        colorize: TorrentState.active ? #ffffff : Theme.text-secondary;
+        image-fit: contain;
+    }
+
+    if root.split-left < 0.4 && TorrentState.active: Rectangle {
+        width: 5px;
+        height: 5px;
+        y: (parent.height - self.height) * 0.5;
+        border-radius: 2.5px;
+        background: #ffffff;
     }
 
     Text {
         min-width: 0px;
         horizontal-stretch: 1;
-        text: TorrentState.has-task
-            ? TorrentState.task-name
-            : (TorrentState.tools-ok ? "Torrent · Ready" : "Torrent · Setup");
-        color: TorrentState.has-task ? #f8fafc : #94a3b8;
-        font-size: 12.5px; font-weight: 650;
-        vertical-alignment: center; overflow: elide;
+        text: TorrentState.installing
+            ? "Đang tải aria2c..."
+            : (!TorrentState.tools-ok
+                ? "Thiếu aria2c"
+                : (TorrentState.pending-loading-meta
+                    ? "Đang lấy thông tin Magnet..."
+                    : (TorrentState.active-count > 1
+                        ? (TorrentState.active-count + " đang tải · " + TorrentState.agg-pct-text)
+                        : (TorrentState.has-task
+                            ? (TorrentState.task-status == "error"
+                                ? ("Lỗi tải " + TorrentState.task-name)
+                                : (TorrentState.task-status == "complete" || TorrentState.task-status == "seeding"
+                                    ? (TorrentState.task-name + " · Đã xong")
+                                    : (TorrentState.task-name + " · " + TorrentState.task-pct-text)))
+                            : "Torrent · Sẵn sàng"))));
+        color: Theme.text-primary;
+        font-size: 11px;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
     }
 
     if root.split-right < 0.4 && TorrentState.installing: LoadingDots {
         active: true;
         y: (parent.height - self.height) * 0.5;
-        dot-color: #38bdf8;
+        dot-color: #ffffff;
         dot-size: 3.5px;
     }
 
-    if root.split-right < 0.4 && TorrentState.has-task: Text {
-        text: TorrentState.task-status == "active"
-            ? (TorrentState.task-pct-text + " · " + TorrentState.task-speed)
-            : (TorrentState.task-status == "complete" ? "Done" : TorrentState.task-pct-text);
-        color: TorrentState.task-status == "active" ? #34d399 : #94a3b8;
-        font-size: 11.5px; font-weight: 700;
-        vertical-alignment: center;
+    if root.split-right < 0.4 && !TorrentState.installing: Rectangle {
+        height: 20px;
+        width: spd-txt.preferred-width + 18px;
+        y: (parent.height - self.height) * 0.5;
+        border-radius: 10px;
+        background: #ffffff14;
+        border-width: TorrentState.task-status == "error" ? 1px : 0px;
+        border-color: #ffffff33;
+
+        spd-txt := Text {
+            text: !TorrentState.tools-ok
+                ? "Cài đặt"
+                : (TorrentState.pending-loading-meta
+                    ? ("DHT · " + TorrentState.pending-meta-peers + " peers")
+                    : (TorrentState.active
+                        ? ("↓ " + TorrentState.total-dl-speed)
+                        : (TorrentState.task-status == "seeding"
+                            ? "Seeding"
+                            : (TorrentState.task-status == "complete"
+                                ? "Đã xong"
+                                : (TorrentState.task-status == "paused"
+                                    ? "Tạm dừng"
+                                    : (TorrentState.task-status == "error"
+                                        ? (TorrentState.task-error-badge != "" ? TorrentState.task-error-badge : "0 peers")
+                                        : "Kéo thả"))))));
+            color: TorrentState.active ? Theme.text-primary : Theme.text-secondary;
+            font-size: 10px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
 }
 
+// ─── EXPANDED PANEL (460 × dynamic height — matches sr_c3, asSec_dp, dsv08_1c) ───
 export component TorrentExpanded inherits Rectangle {
-    in property <length> card-radius: 11px;
+    in property <length> card-radius: 12px;
     background: transparent;
     min-width: 0px;
     clip: true;
 
+    // ─── STATE 0: MISSING ARIA2C / INSTALLING ───
     if !TorrentState.tools-ok: VerticalLayout {
         width: 100%; height: 100%;
         alignment: center;
         spacing: 8px;
 
-        Text {
-            text: TorrentState.installing ? "Downloading aria2c..." : "BitTorrent & Fast Downloader";
-            color: #f8fafc; font-size: 13.5px; font-weight: 700;
-            horizontal-alignment: center;
-        }
-        Text {
-            text: TorrentState.status;
-            color: #94a3b8; font-size: 11px;
-            horizontal-alignment: center; overflow: elide;
-        }
+        Rectangle {
+            border-radius: root.card-radius == 6px ? 6px : 14px;
+            background: #ffffff0a;
+            clip: true;
 
-        HorizontalLayout {
-            alignment: center;
-            spacing: 8px;
-            Rectangle {
-                width: 196px; height: 32px; border-radius: 9px;
-                background: TorrentState.installing ? #3b82f6 : (inst-ta.has-hover ? #ffffff : #e2e8f0);
-
-                Text {
-                    text: TorrentState.installing ? "Installing (~2.3 MB)..." : "Install aria2c (1-Click)";
-                    color: TorrentState.installing ? #ffffff : #090a0d;
-                    font-size: 12px; font-weight: 750;
-                    horizontal-alignment: center; vertical-alignment: center;
-                }
-
-                inst-ta := TouchArea {
-                    enabled: !TorrentState.installing;
-                    mouse-cursor: pointer;
-                    clicked => { TorrentState.install-tools(); }
-                }
+            TorrentDashedBorder {
+                width: 100%;
+                height: 100%;
+                stroke-col: #ffffff33;
             }
 
-            MiniChip {
-                icon: Icons.external; label: "Manager";
-                width: 82px; height: 32px;
-                clicked => { TorrentState.open-manager(); }
-            }
-        }
+            VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 14px;
+                padding-bottom: 14px;
+                spacing: 8px;
 
-        if TorrentState.installing: HorizontalLayout {
-            alignment: center;
-            LoadingBar {
-                width: 220px;
-                bar-height: 4px;
-                active: true;
-                bar-color: #38bdf8;
+                HorizontalLayout {
+                    spacing: 10px;
+
+                    Image {
+                        width: 21px; height: 21px;
+                        y: (parent.height - self.height) * 0.5;
+                        source: Icons.alert-triangle;
+                        colorize: #ffffff;
+                        image-fit: contain;
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        Text {
+                            text: TorrentState.installing ? "Đang tải aria2c (~2.3 MB)..." : "Thiếu công cụ aria2c";
+                            color: Theme.text-primary; font-size: 12px; font-weight: 600;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: TorrentState.status;
+                            color: Theme.text-muted; font-size: 10px;
+                            overflow: elide;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 26px;
+                        width: inst-lbl.preferred-width + 22px;
+                        y: (parent.height - self.height) * 0.5;
+                        border-radius: 13px;
+                        background: TorrentState.installing ? #ffffff24 : (inst-ta.has-hover ? #e4e4e7 : #ffffff);
+
+                        inst-lbl := Text {
+                            text: TorrentState.installing ? "Đang tải..." : "Cài aria2c";
+                            color: TorrentState.installing ? Theme.text-primary : #040405;
+                            font-size: 10px; font-weight: 700;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+
+                        inst-ta := TouchArea {
+                            enabled: !TorrentState.installing;
+                            mouse-cursor: pointer;
+                            clicked => { TorrentState.install-tools(); }
+                        }
+                    }
+                }
+
+                if TorrentState.installing: LoadingBar {
+                    width: 100%;
+                    bar-height: 4px;
+                    active: true;
+                    bar-color: #ffffff;
+                }
             }
         }
     }
 
-    if TorrentState.tools-ok: VerticalLayout {
+    // ─── SUBVIEW 1: THÊM MAGNET / .TORRENT & TICK CHỌN TỆP (dsv08_1c #1 — isl_au) ───
+    if TorrentState.tools-ok && TorrentState.subview == 1: VerticalLayout {
         width: 100%; height: 100%;
-        spacing: 6px;
+        spacing: 10px;
 
-        // Row 1: Add Magnet/URL, Pick .torrent, Open uTorrent Manager, Queue Pager, Folder
+        // Header: ← Thêm Magnet / .torrent | Lưu: D:\Downloads
         HorizontalLayout {
-            height: 28px;
-            spacing: 5px;
+            height: 20px;
+            spacing: 8px;
+
+            Rectangle {
+                height: 20px;
+                width: aback-txt.preferred-width + 6px;
+                background: transparent;
+                aback-txt := Text {
+                    text: "← Thêm Magnet / .torrent";
+                    color: aback-ta.has-hover ? #ffffff : Theme.text-primary;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                aback-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { TorrentState.cancel-pending(); }
+                }
+            }
 
             Rectangle {
                 horizontal-stretch: 1;
-                min-width: 0px;
-                height: 28px; border-radius: 8px;
-                background: paste-ta.has-hover ? #ffffff : #e2e8f0;
-                IconLabel { icon: Icons.add; text: "Paste Magnet"; tint: #090a0d; font-size: 11.5px; font-weight: 750; }
-                paste-ta := TouchArea {
+                height: 20px;
+                background: transparent;
+                Text {
+                    text: "Lưu: " + TorrentState.pending-save-dir;
+                    color: sdir-ta.has-hover ? Theme.text-primary : Theme.text-muted;
+                    font-size: 10px;
+                    font-weight: 500;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                sdir-ta := TouchArea {
                     mouse-cursor: pointer;
-                    clicked => { TorrentState.paste-magnet(); }
+                    clicked => { TorrentState.pick-save-dir(); }
                 }
-            }
-
-            MiniChip {
-                icon: Icons.add; label: ".torrent";
-                width: 68px; height: 28px;
-                clicked => { TorrentState.pick-torrent(); }
-            }
-
-            Rectangle {
-                width: 76px; height: 28px; border-radius: 8px;
-                background: mgr-ta.has-hover ? #0284c755 : #0284c728;
-                border-width: 1px; border-color: #38bdf866;
-                IconLabel { icon: Icons.external; text: "Manager"; tint: #7dd3fc; font-size: 11px; font-weight: 700; }
-                mgr-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { TorrentState.open-manager(); }
-                }
-            }
-
-            if TorrentState.total-count > 1: Rectangle {
-                width: 62px; height: 28px; border-radius: 8px;
-                background: Theme.tab-bar-bg; border-width: 1px; border-color: Theme.card-border;
-
-                HorizontalLayout {
-                    padding: 2px; spacing: 1px;
-                    Rectangle {
-                        width: 16px; border-radius: 5px;
-                        background: p-ta.has-hover ? #ffffff16 : transparent;
-                        Image { source: Icons.left; colorize: #cbd5e1; width: 13px; height: 13px; image-fit: contain; }
-                        p-ta := TouchArea { mouse-cursor: pointer; clicked => { TorrentState.prev-task(); } }
-                    }
-                    Text {
-                        horizontal-stretch: 1;
-                        text: (TorrentState.selected-index + 1) + "/" + TorrentState.total-count;
-                        color: #94a3b8; font-size: 10px; font-weight: 650;
-                        horizontal-alignment: center; vertical-alignment: center;
-                    }
-                    Rectangle {
-                        width: 16px; border-radius: 5px;
-                        background: n-ta.has-hover ? #ffffff16 : transparent;
-                        Image { source: Icons.right; colorize: #cbd5e1; width: 13px; height: 13px; image-fit: contain; }
-                        n-ta := TouchArea { mouse-cursor: pointer; clicked => { TorrentState.next-task(); } }
-                    }
-                }
-            }
-
-            MiniChip {
-                label: "Folder";
-                width: 48px; height: 28px;
-                clicked => { TorrentState.open-folder(); }
             }
         }
 
-        // Row 2: Active / Selected Torrent Card
+        // Magnet Input Box (inp_ay)
         Rectangle {
-            vertical-stretch: 1;
-            min-width: 0px;
-            border-radius: root.card-radius;
-            background: Theme.card-bg;
+            height: 34px;
+            border-radius: 10px;
+            background: #ffffff08;
             border-width: 1px;
-            border-color: TorrentState.task-status == "active"
-                ? #10b98144
-                : (TorrentState.task-status == "error" ? #ef444444 : Theme.card-border);
-            clip: true;
+            border-color: mag-inp.has-focus ? #ffffff36 : #ffffff1f;
 
-            if !TorrentState.has-task: VerticalLayout {
-                width: 100%; height: 100%;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 8px;
+                spacing: 6px;
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 100%;
+                    clip: true;
+
+                    if mag-inp.text == "": Text {
+                        text: "magnet:?xt=urn:btih:...";
+                        color: Theme.text-muted;
+                        font-size: 11px;
+                        font-weight: 400;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    mag-inp := TextInput {
+                        width: 100%;
+                        height: 100%;
+                        text <=> TorrentState.magnet-input;
+                        color: Theme.text-secondary;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                        single-line: true;
+                        accepted => { TorrentState.submit-magnet(self.text); }
+                    }
+                }
+
+                Rectangle {
+                    height: 22px;
+                    width: paste-lbl.preferred-width + 14px;
+                    y: (parent.height - self.height) * 0.5;
+                    border-radius: 7px;
+                    background: paste-ta.has-hover ? #ffffff24 : #ffffff14;
+                    paste-lbl := Text {
+                        text: "Dán link";
+                        color: Theme.text-primary;
+                        font-size: 10px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    paste-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { TorrentState.paste-magnet(); }
+                    }
+                }
+
+                Rectangle {
+                    height: 22px;
+                    width: 24px;
+                    y: (parent.height - self.height) * 0.5;
+                    border-radius: 7px;
+                    background: ptf-ta.has-hover ? #ffffff24 : #ffffff14;
+                    Image { width: 14.5px; height: 14.5px; source: Icons.file-plus; colorize: Theme.text-primary; image-fit: contain; }
+                    ptf-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { TorrentState.pick-torrent(); }
+                    }
+                }
+            }
+        }
+
+        // Body: Metadata loading OR File Checklist OR Prompt
+        if TorrentState.pending-loading-meta: Rectangle {
+            vertical-stretch: 1;
+            border-radius: 12px;
+            background: #ffffff08;
+            border-width: 1px;
+            border-color: #ffffff1a;
+
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 10px;
+
+                Image {
+                    width: 21px;
+                    height: 21px;
+                    y: (parent.height - self.height) * 0.5;
+                    source: Icons.loader-2;
+                    colorize: #ffffff;
+                    image-fit: contain;
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: "Đang tải metadata từ DHT & Tracker...";
+                        color: Theme.text-primary;
+                        font-size: 12px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: TorrentState.pending-hash-line;
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                        overflow: elide;
+                    }
+                }
+
+                Rectangle {
+                    height: 24px;
+                    width: qs-lbl.preferred-width + 18px;
+                    y: (parent.height - self.height) * 0.5;
+                    border-radius: 12px;
+                    background: qs-ta.has-hover ? #ffffff24 : #ffffff14;
+                    qs-lbl := Text {
+                        text: "Tải ngay";
+                        color: Theme.text-primary;
+                        font-size: 10px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    qs-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { TorrentState.quick-start-pending(); }
+                    }
+                }
+            }
+        }
+
+        if !TorrentState.pending-loading-meta && TorrentState.pending-files.length == 0: Rectangle {
+            vertical-stretch: 1;
+            border-radius: 10px;
+            background: #ffffff08;
+            border-width: 1px;
+            border-color: #ffffff12;
+
+            VerticalLayout {
                 alignment: center;
                 spacing: 4px;
-                padding-left: 12px; padding-right: 12px;
-
                 Text {
-                    text: TorrentState.status;
-                    color: #cbd5e1; font-size: 12px; font-weight: 650;
-                    horizontal-alignment: center; overflow: elide;
+                    text: "Dán link Magnet hoặc chọn tệp .torrent để xem danh sách tệp";
+                    color: Theme.text-secondary;
+                    font-size: 11px;
+                    font-weight: 500;
+                    horizontal-alignment: center;
                 }
                 Text {
-                    text: "Drag & drop .torrent onto DYI · Open Manager for file picker & browser links";
-                    color: #64748b; font-size: 10.5px;
-                    horizontal-alignment: center; overflow: elide;
+                    text: "Bạn có thể tick chọn từng tệp cần tải trước khi bắt đầu";
+                    color: Theme.text-muted;
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        if !TorrentState.pending-loading-meta && TorrentState.pending-files.length > 0: Flickable {
+            vertical-stretch: 1;
+            content-height: pf-list.preferred-height;
+
+            pf-list := VerticalLayout {
+                width: 100%;
+                spacing: 6px;
+
+                for f[idx] in TorrentState.pending-files: Rectangle {
+                    height: 32px;
+                    border-radius: 10px;
+                    background: f-ta.has-hover ? #ffffff10 : #ffffff08;
+                    border-width: 1px;
+                    border-color: #ffffff12;
+
+                    f-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { TorrentState.toggle-pending-file(idx); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 8px;
+
+                        Rectangle {
+                            width: 16px;
+                            height: 16px;
+                            y: (parent.height - self.height) * 0.5;
+                            border-radius: 4px;
+                            background: f.selected ? #ffffff : transparent;
+                            border-width: 1.5px;
+                            border-color: f.selected ? #ffffff : #ffffff33;
+
+                            if f.selected: Image {
+                                width: 13.5px;
+                                height: 13.5px;
+                                source: Icons.check;
+                                colorize: #040405;
+                                image-fit: contain;
+                            }
+                        }
+
+                        Text {
+                            min-width: 0px;
+                            horizontal-stretch: 1;
+                            text: f.path;
+                            color: f.selected ? Theme.text-primary : Theme.text-muted;
+                            font-size: 11px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: f.size-text;
+                            color: Theme.text-muted;
+                            font-size: 10px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bottom Primary White CTA (cta_bj — 32px)
+        Rectangle {
+            height: 32px;
+            border-radius: 16px;
+            background: (TorrentState.pending-selected-count > 0 || TorrentState.pending-loading-meta)
+                ? (cfm-ta.has-hover ? #e4e4e7 : #ffffff)
+                : #ffffff14;
+
+            Text {
+                text: TorrentState.pending-loading-meta
+                    ? "Bắt đầu tải ngay khi có metadata"
+                    : (TorrentState.pending-selected-count > 0
+                        ? ("Bắt đầu tải (" + TorrentState.pending-selected-size + " / " + TorrentState.pending-selected-count + " tệp)")
+                        : "Chọn tệp .torrent hoặc dán link Magnet");
+                color: (TorrentState.pending-selected-count > 0 || TorrentState.pending-loading-meta) ? #040405 : Theme.text-muted;
+                font-size: 11px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            cfm-ta := TouchArea {
+                enabled: TorrentState.pending-selected-count > 0 || TorrentState.pending-loading-meta;
+                mouse-cursor: pointer;
+                clicked => { TorrentState.confirm-pending(); }
+            }
+        }
+    }
+
+    // ─── SUBVIEW 2: BĂNG THÔNG & LƯU TRỮ (dsv08_1c #2 — isl_r) ───
+    if TorrentState.tools-ok && TorrentState.subview == 2: VerticalLayout {
+        width: 100%; height: 100%;
+        spacing: 10px;
+        alignment: center;
+
+        // Header: ← Băng thông & Lưu trữ | DHT · Port 6881
+        HorizontalLayout {
+            height: 20px;
+            alignment: space-between;
+
+            Rectangle {
+                height: 20px;
+                width: bback-txt.preferred-width + 6px;
+                background: transparent;
+                bback-txt := Text {
+                    text: "← Băng thông & Lưu trữ";
+                    color: bback-ta.has-hover ? #ffffff : Theme.text-primary;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                bback-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { TorrentState.subview = 0; }
                 }
             }
 
-            if TorrentState.has-task: VerticalLayout {
-                width: 100%; height: 100%;
-                padding: 9px;
-                spacing: 6px;
+            Text {
+                text: TorrentState.bt-port-text;
+                color: Theme.text-secondary;
+                font-size: 10px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
 
-                // File name + % + Pause/Resume + Remove
-                HorizontalLayout {
-                    height: 24px;
-                    spacing: 6px;
+        // Speed Limits (bw_v — 2 equal cards)
+        HorizontalLayout {
+            height: 52px;
+            spacing: 8px;
 
-                    Rectangle {
-                        width: 7px; height: 7px;
-                        y: (parent.height - self.height) * 0.5;
-                        border-radius: 3.5px;
-                        background: TorrentState.task-status == "active"
-                            ? #10b981
-                            : (TorrentState.task-status == "paused" ? #f59e0b
-                            : (TorrentState.task-status == "complete" ? #38bdf8
-                            : (TorrentState.task-status == "error" ? #ef4444 : #64748b)));
-                    }
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 10px;
+                background: dl-ta.has-hover ? #ffffff12 : #ffffff08;
+                border-width: 1px;
+                border-color: #ffffff14;
 
-                    Text {
-                        min-width: 0px;
-                        horizontal-stretch: 1;
-                        text: TorrentState.task-name;
-                        color: #f8fafc; font-size: 12.5px; font-weight: 700;
-                        vertical-alignment: center; overflow: elide;
-                    }
-
-                    Text {
-                        text: TorrentState.task-pct-text;
-                        color: TorrentState.task-status == "complete" ? #38bdf8 : #34d399;
-                        font-size: 12px; font-weight: 750;
-                        vertical-alignment: center;
-                    }
-
-                    if TorrentState.task-status == "active" || TorrentState.task-status == "paused" || TorrentState.task-status == "waiting": Rectangle {
-                        width: 26px; height: 22px;
-                        y: (parent.height - self.height) * 0.5;
-                        border-radius: 6px;
-                        background: pp-ta.has-hover ? Theme.btn-hover : Theme.btn-bg;
-                        border-width: 1px; border-color: Theme.btn-border;
-                        Image { source: TorrentState.task-status == "active" ? Icons.pause : Icons.play; colorize: Theme.text-primary; width: 11px; height: 11px; image-fit: contain; }
-                        pp-ta := TouchArea { mouse-cursor: pointer; clicked => { TorrentState.toggle-pause(); } }
-                    }
-
-                    Rectangle {
-                        width: 24px; height: 22px;
-                        y: (parent.height - self.height) * 0.5;
-                        border-radius: 6px;
-                        background: rm-ta.has-hover ? #ef444444 : Theme.btn-bg;
-                        border-width: 1px; border-color: rm-ta.has-hover ? #f8717166 : Theme.btn-border;
-                        Image { source: Icons.close; colorize: rm-ta.has-hover ? #fecaca : Theme.text-secondary; width: 13.5px; height: 13.5px; image-fit: contain; }
-                        rm-ta := TouchArea { mouse-cursor: pointer; clicked => { TorrentState.remove-task(); } }
-                    }
+                dl-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { TorrentState.cycle-dl-limit(); }
                 }
 
-                // Progress bar
+                VerticalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 2px;
+                    alignment: center;
+
+                    Text {
+                        text: "GIỚI HẠN TẢI (↓)";
+                        color: Theme.text-muted;
+                        font-size: 9px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: TorrentState.dl-limit-text;
+                        color: Theme.text-primary;
+                        font-size: 12px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 10px;
+                background: ul-ta.has-hover ? #ffffff12 : #ffffff08;
+                border-width: 1px;
+                border-color: #ffffff14;
+
+                ul-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { TorrentState.cycle-ul-limit(); }
+                }
+
+                VerticalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 2px;
+                    alignment: center;
+
+                    Text {
+                        text: "GIỚI HẠN SEED (↑)";
+                        color: Theme.text-muted;
+                        font-size: 9px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: TorrentState.ul-limit-text;
+                        color: Theme.text-primary;
+                        font-size: 12px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+
+        // Save Path Row (dir_14)
+        Rectangle {
+            height: 36px;
+            border-radius: 10px;
+            background: #ffffff08;
+            border-width: 1px;
+            border-color: #ffffff14;
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 8px;
+
+                Text {
+                    min-width: 0px;
+                    horizontal-stretch: 1;
+                    text: "Thư mục lưu: " + TorrentState.default-save-dir;
+                    color: Theme.text-secondary;
+                    font-size: 11px;
+                    font-weight: 400;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
                 Rectangle {
-                    height: 6px; border-radius: 3px;
-                    background: #ffffff16; clip: true;
+                    height: 22px;
+                    width: chg-lbl.preferred-width + 14px;
+                    y: (parent.height - self.height) * 0.5;
+                    border-radius: 7px;
+                    background: chg-ta.has-hover ? #ffffff24 : #ffffff14;
+                    chg-lbl := Text {
+                        text: "Đổi";
+                        color: Theme.text-primary;
+                        font-size: 10px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    chg-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { TorrentState.pick-default-save-dir(); }
+                    }
+                }
+            }
+        }
+
+        // Auto Seed Toggle Row (tog_17)
+        HorizontalLayout {
+            height: 24px;
+            padding-left: 2px;
+            padding-right: 2px;
+
+            Text {
+                text: "Tự dừng Seed khi đạt tỉ lệ 1.0";
+                color: Theme.text-secondary;
+                font-size: 11px;
+                font-weight: 500;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+
+            Rectangle {
+                height: 20px;
+                width: as-lbl.preferred-width + 18px;
+                y: (parent.height - self.height) * 0.5;
+                border-radius: 10px;
+                background: TorrentState.auto-stop-seed
+                    ? (as-ta.has-hover ? #e4e4e7 : #ffffff)
+                    : (as-ta.has-hover ? #ffffff24 : #ffffff14);
+
+                as-lbl := Text {
+                    text: TorrentState.auto-stop-seed ? "Bật" : "Tắt";
+                    color: TorrentState.auto-stop-seed ? #040405 : Theme.text-secondary;
+                    font-size: 10px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                as-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { TorrentState.toggle-auto-stop-seed(); }
+                }
+            }
+        }
+    }
+
+    // ─── MAIN VIEW: SPEED SUMMARY + ASYNC / 2 STACKED CARDS + 3 ACTIONS (sr_c3 + asSec_dp) ───
+    if TorrentState.tools-ok && TorrentState.subview == 0: VerticalLayout {
+        width: 100%; height: 100%;
+        spacing: 10px;
+
+        // Row 1: Speed Summary Bar (spd_72 — r=12, ↓ DL · ↑ UL | count · seed + sliders + Quản lý)
+        Rectangle {
+            height: 30px;
+            border-radius: root.card-radius == 6px ? 6px : 12px;
+            background: #ffffff0d;
+            border-width: 1px;
+            border-color: #ffffff12;
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 8px;
+                spacing: 10px;
+
+                Text {
+                    text: "↓ " + TorrentState.total-dl-speed;
+                    color: Theme.text-primary;
+                    font-size: 11px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: "↑ " + TorrentState.total-ul-speed;
+                    color: Theme.text-secondary;
+                    font-size: 11px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                if TorrentState.total-count <= 2: Text {
+                    text: TorrentState.active-count + " đang tải · " + TorrentState.seed-count + " seed";
+                    color: Theme.text-muted;
+                    font-size: 10px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+
+                if TorrentState.total-count > 2: HorizontalLayout {
+                    spacing: 2px;
+                    height: 20px;
+                    y: (parent.height - self.height) * 0.5;
 
                     Rectangle {
-                        x: 0px; y: 0px;
-                        width: parent.width * clamp(TorrentState.task-progress, 0.0, 1.0);
-                        height: 100%; border-radius: 3px;
-                        background: TorrentState.task-status == "complete"
-                            ? #38bdf8
-                            : (TorrentState.task-status == "paused" ? #f59e0b
-                            : (TorrentState.task-status == "error" ? #ef4444 : #10b981));
+                        width: 18px; height: 20px; border-radius: 6px;
+                        background: p-ta.has-hover ? #ffffff1c : transparent;
+                        Image { source: Icons.left; colorize: Theme.text-secondary; width: 14.5px; height: 14.5px; image-fit: contain; }
+                        p-ta := TouchArea { mouse-cursor: pointer; clicked => { TorrentState.prev-task(); } }
+                    }
+                    Text {
+                        text: (TorrentState.selected-index + 1) + "/" + TorrentState.total-count;
+                        color: Theme.text-secondary; font-size: 9.5px; font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        width: 18px; height: 20px; border-radius: 6px;
+                        background: n-ta.has-hover ? #ffffff1c : transparent;
+                        Image { source: Icons.right; colorize: Theme.text-secondary; width: 14.5px; height: 14.5px; image-fit: contain; }
+                        n-ta := TouchArea { mouse-cursor: pointer; clicked => { TorrentState.next-task(); } }
                     }
                 }
 
-                // Bottom live telemetry strip
+                // Bandwidth & Storage Subview 2 trigger
+                Rectangle {
+                    width: 20px;
+                    height: 20px;
+                    y: (parent.height - self.height) * 0.5;
+                    border-radius: 10px;
+                    background: bw-ta.has-hover ? #ffffff24 : #ffffff12;
+                    Image { width: 13.5px; height: 13.5px; source: Icons.sliders; colorize: Theme.text-secondary; image-fit: contain; }
+                    bw-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { TorrentState.subview = 2; }
+                    }
+                }
+
+                Rectangle {
+                    height: 20px;
+                    width: mgr-txt.preferred-width + 14px;
+                    y: (parent.height - self.height) * 0.5;
+                    border-radius: 10px;
+                    background: mgr-ta.has-hover ? #ffffff24 : #ffffff14;
+
+                    mgr-txt := Text {
+                        text: "Quản lý";
+                        color: Theme.text-primary;
+                        font-size: 9.5px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    mgr-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { TorrentState.open-manager(); }
+                    }
+                }
+            }
+        }
+
+        // ASYNC STATE 1: Metadata & Peers loading (exp_8z)
+        if TorrentState.pending-loading-meta: Rectangle {
+            vertical-stretch: 1;
+            border-radius: root.card-radius == 6px ? 6px : 14px;
+            background: #ffffff0d;
+            border-width: 1px;
+            border-color: #ffffff1a;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 10px;
+
+                Image {
+                    width: 21px;
+                    height: 21px;
+                    y: (parent.height - self.height) * 0.5;
+                    source: Icons.loader-2;
+                    colorize: #ffffff;
+                    image-fit: contain;
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: "Đang tải metadata từ DHT & Tracker...";
+                        color: Theme.text-primary;
+                        font-size: 12px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: TorrentState.pending-hash-line;
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                        overflow: elide;
+                    }
+                }
+
+                Rectangle {
+                    height: 24px;
+                    width: mcn-lbl.preferred-width + 20px;
+                    y: (parent.height - self.height) * 0.5;
+                    border-radius: 12px;
+                    background: mcn-ta.has-hover ? #ffffff24 : #ffffff14;
+                    mcn-lbl := Text {
+                        text: "Hủy";
+                        color: Theme.text-primary;
+                        font-size: 10px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    mcn-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { TorrentState.cancel-pending(); }
+                    }
+                }
+            }
+        }
+
+        // ASYNC STATE 4: Single Error Dashed Card (exp_ar)
+        if !TorrentState.pending-loading-meta && TorrentState.has-task && !TorrentState.has-t1 && TorrentState.task-status == "error": Rectangle {
+            vertical-stretch: 1;
+            border-radius: root.card-radius == 6px ? 6px : 14px;
+            background: #ffffff0a;
+            clip: true;
+
+            TorrentDashedBorder {
+                width: 100%;
+                height: 100%;
+                stroke-col: #ffffff33;
+            }
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 10px;
+
+                Image {
+                    width: 21px;
+                    height: 21px;
+                    y: (parent.height - self.height) * 0.5;
+                    source: Icons.alert-triangle;
+                    colorize: #ffffff;
+                    image-fit: contain;
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: TorrentState.task-error-title != "" ? TorrentState.task-error-title : "Không đủ dung lượng ổ đĩa hoặc 0 peers";
+                        color: Theme.text-primary;
+                        font-size: 12px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: TorrentState.task-error-detail != "" ? TorrentState.task-error-detail : TorrentState.status;
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                        overflow: elide;
+                    }
+                }
+
+                Rectangle {
+                    height: 26px;
+                    width: er-lbl.preferred-width + 24px;
+                    y: (parent.height - self.height) * 0.5;
+                    border-radius: 13px;
+                    background: er-ta.has-hover ? #e4e4e7 : #ffffff;
+                    er-lbl := Text {
+                        text: "Thử lại";
+                        color: #040405;
+                        font-size: 10px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    er-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { TorrentState.retry-gid(TorrentState.task-gid); }
+                    }
+                }
+            }
+        }
+
+        // ASYNC STATE 3: Single Complete / Seeding Highlight Card (exp_aa)
+        if !TorrentState.pending-loading-meta && TorrentState.has-task && !TorrentState.has-t1 && (TorrentState.task-status == "complete" || TorrentState.task-status == "seeding"): Rectangle {
+            vertical-stretch: 1;
+            border-radius: root.card-radius == 6px ? 6px : 14px;
+            background: #ffffff0d;
+            border-width: 1px;
+            border-color: #ffffff1a;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 10px;
+
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    y: (parent.height - self.height) * 0.5;
+                    border-radius: 14px;
+                    background: #ffffff;
+                    Image { width: 17.5px; height: 17.5px; source: Icons.check; colorize: #040405; image-fit: contain; }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: TorrentState.task-is-seeding
+                            ? ("Đã tải xong " + TorrentState.task-total-size + " · Đang Seed")
+                            : ("Đã tải xong " + TorrentState.task-total-size + " · Hoàn tất");
+                        color: Theme.text-primary;
+                        font-size: 12px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: TorrentState.task-is-seeding
+                            ? ("↑ " + TorrentState.task-up-speed + " · Tỉ lệ chia sẻ " + TorrentState.task-share-ratio-text)
+                            : TorrentState.task-name;
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                        overflow: elide;
+                    }
+                }
+
                 HorizontalLayout {
-                    vertical-stretch: 1;
-                    spacing: 10px;
+                    spacing: 6px;
+                    height: 26px;
+                    y: (parent.height - self.height) * 0.5;
 
-                    IconLabel {
-                        icon: TorrentState.task-status == "active" ? Icons.download : @image-url("");
-                        text: TorrentState.task-status == "active" ? TorrentState.task-speed : TorrentState.status;
-                        tint: TorrentState.task-status == "active" ? #34d399 : (TorrentState.task-status == "error" ? #f87171 : #94a3b8);
-                        font-size: 11px; font-weight: 650;
+                    if TorrentState.task-is-seeding: Rectangle {
+                        height: 26px;
+                        width: ds-lbl.preferred-width + 20px;
+                        border-radius: 13px;
+                        background: ds-ta.has-hover ? #ffffff24 : #ffffff14;
+                        ds-lbl := Text {
+                            text: "Dừng Seed";
+                            color: Theme.text-primary;
+                            font-size: 10px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        ds-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { TorrentState.stop-seed-gid(TorrentState.task-gid); }
+                        }
                     }
 
-                    Text {
-                        text: TorrentState.task-size;
-                        color: #cbd5e1; font-size: 11px; font-weight: 600;
-                        vertical-alignment: center;
-                    }
-
-                    if TorrentState.task-peers != "": Text {
-                        text: TorrentState.task-peers;
-                        color: #93c5fd; font-size: 10.5px; font-weight: 600;
-                        vertical-alignment: center;
-                    }
-
-                    Rectangle { horizontal-stretch: 1; }
-
-                    Text {
-                        text: "ETA " + TorrentState.task-eta;
-                        color: #8e96a8; font-size: 10.5px; font-weight: 600;
-                        vertical-alignment: center;
+                    Rectangle {
+                        height: 26px;
+                        width: of-lbl.preferred-width + 20px;
+                        border-radius: 13px;
+                        background: of-ta.has-hover ? #e4e4e7 : #ffffff;
+                        of-lbl := Text {
+                            text: "Mở thư mục";
+                            color: #040405;
+                            font-size: 10px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        of-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { TorrentState.open-folder(); }
+                        }
                     }
                 }
+            }
+        }
+
+        // Empty Drop Prompt
+        if !TorrentState.pending-loading-meta && !TorrentState.has-task: Rectangle {
+            vertical-stretch: 1;
+            border-radius: root.card-radius == 6px ? 6px : 12px;
+            background: empty-ta.has-hover ? #ffffff10 : #ffffff08;
+            border-width: 1px;
+            border-color: #ffffff14;
+
+            empty-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { TorrentState.subview = 1; }
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: 10px;
+                padding-left: 14px;
+                padding-right: 14px;
+
+                Image {
+                    width: 21px;
+                    height: 21px;
+                    y: (parent.height - self.height) * 0.5;
+                    source: Icons.download;
+                    colorize: Theme.text-secondary;
+                    image-fit: contain;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: "Kéo thả file .torrent hoặc dán link Magnet";
+                        color: Theme.text-primary;
+                        font-size: 11.5px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: "Chọn lọc tệp cần tải · Giới hạn băng thông & Tự dừng Seed";
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+
+        // Active / Multi-Card Stacked List (up to 2 simultaneous cards — ti_7c & ti_7o)
+        if !TorrentState.pending-loading-meta && TorrentState.has-t0 && (TorrentState.has-t1 || (TorrentState.task-status != "complete" && TorrentState.task-status != "seeding" && TorrentState.task-status != "error")): VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 10px;
+            alignment: center;
+
+            TorrentItemCard {
+                gid: TorrentState.t0-gid;
+                name: TorrentState.t0-name;
+                status: TorrentState.t0-status;
+                progress: TorrentState.t0-progress;
+                pct-text: TorrentState.t0-pct;
+                meta-text: TorrentState.t0-meta;
+                card-radius: root.card-radius;
+            }
+
+            if TorrentState.has-t1: TorrentItemCard {
+                gid: TorrentState.t1-gid;
+                name: TorrentState.t1-name;
+                status: TorrentState.t1-status;
+                progress: TorrentState.t1-progress;
+                pct-text: TorrentState.t1-pct;
+                meta-text: TorrentState.t1-meta;
+                card-radius: root.card-radius;
+            }
+        }
+
+        // Row 3: 3 Actions (act_80 — 32px, gap 8: + Magnet / .torrent | Tạm dừng hết | Thư mục tải)
+        HorizontalLayout {
+            height: 32px;
+            spacing: 8px;
+
+            Rectangle {
+                height: 32px;
+                width: mag-row.preferred-width;
+                border-radius: 16px;
+                background: mag-ta.has-hover ? #ffffff1f : #ffffff12;
+
+                mag-row := HorizontalLayout {
+                    padding-left: 12px; padding-right: 12px; spacing: 5px; alignment: center;
+                    Image { width: 14.5px; height: 14.5px; y: (parent.height - self.height) * 0.5; source: Icons.link; colorize: Theme.text-primary; image-fit: contain; }
+                    Text { text: "+ Magnet / .torrent"; color: Theme.text-primary; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                }
+                mag-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { TorrentState.subview = 1; }
+                }
+            }
+
+            Rectangle {
+                height: 32px;
+                width: pa-row.preferred-width;
+                border-radius: 16px;
+                background: TorrentState.total-count > 0
+                    ? (pa-ta.has-hover ? #ffffff1f : #ffffff12)
+                    : #ffffff0a;
+                opacity: TorrentState.total-count > 0 ? 1.0 : 0.45;
+
+                pa-row := HorizontalLayout {
+                    padding-left: 12px; padding-right: 12px; spacing: 5px; alignment: center;
+                    Image { width: 14.5px; height: 14.5px; y: (parent.height - self.height) * 0.5; source: TorrentState.active ? Icons.pause : Icons.play; colorize: Theme.text-primary; image-fit: contain; }
+                    Text { text: TorrentState.active ? "Tạm dừng hết" : "Tiếp tục hết"; color: Theme.text-primary; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                }
+                pa-ta := TouchArea {
+                    enabled: TorrentState.total-count > 0;
+                    mouse-cursor: pointer;
+                    clicked => { TorrentState.toggle-pause-all(); }
+                }
+            }
+
+            Rectangle {
+                height: 32px;
+                horizontal-stretch: 1;
+                border-radius: 16px;
+                background: fld-ta.has-hover ? #e4e4e7 : #ffffff;
+
+                HorizontalLayout {
+                    spacing: 5px; alignment: center;
+                    Image { width: 14.5px; height: 14.5px; y: (parent.height - self.height) * 0.5; source: Icons.folder; colorize: #040405; image-fit: contain; }
+                    Text { text: "Thư mục tải"; color: #040405; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                }
+                fld-ta := TouchArea { mouse-cursor: pointer; clicked => { TorrentState.open-folder(); } }
             }
         }
     }

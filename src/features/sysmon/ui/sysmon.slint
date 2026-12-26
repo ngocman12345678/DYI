@@ -1,5 +1,5 @@
+import { Icons } from "shared/icons.slint";
 import { Theme } from "shared/theme.slint";
-import { CompactStat } from "shared/components.slint";
 
 export global SysmonState {
     in property <float> cpu-pct: 0.0;
@@ -9,11 +9,30 @@ export global SysmonState {
     in property <float> peak-pct: 0.0;
 
     in property <string> cpu-text: "0%";
+    in property <string> cpu-cores-text: "";
+    in property <string> cpu-sub-text: "";
+    in property <string> cpu-watt-text: "~0W";
     in property <string> ram-text-pct: "0%";
     in property <string> ram-detail: "0/0G";
+    in property <string> ram-used-text: "0.0 GB";
+    in property <string> ram-meta-text: "0% · 0 GB";
+    in property <string> ram-free-text: "";
     in property <string> gpu-text: "0%";
+    in property <string> gpu-clock-text: "3D";
+    in property <string> gpu-sub-text: "";
+    in property <string> gpu-watt-text: "~0W";
     in property <string> disk-text: "0%";
-    in property <string> disk-c-detail: "C: 0/0G";
+    in property <string> disk-c-detail: "R 0 · W 0 MB/s";
+    in property <string> disk-free-text: "";
+
+    in property <string> other-watt-text: "0W";
+    in property <string> total-watt-text: "~0 W";
+    in property <string> collapsed-watt-text: "~0W";
+    in property <string> peak-watt-text: "Đỉnh: ~0W";
+    in property <string> psu-meta-text: "PSU 650W · 0% tải";
+    in property <float> pwr-cpu-ratio: 0.0;
+    in property <float> pwr-gpu-ratio: 0.0;
+    in property <float> pwr-other-ratio: 0.0;
 
     in property <string> cpu-spark-line: "M 0 26 L 100 26";
     in property <string> cpu-spark-fill: "M 0 28 L 0 26 L 100 26 L 100 28 Z";
@@ -24,107 +43,311 @@ export global SysmonState {
     in property <string> disk-spark-line: "M 0 26 L 100 26";
     in property <string> disk-spark-fill: "M 0 28 L 0 26 L 100 26 L 100 28 Z";
 
-    out property <color> peak-dot-color: peak-pct >= 90.0 ? #ef4444 : (peak-pct >= 75.0 ? #f59e0b : #e2e8f0);
+    out property <color> peak-dot-color: peak-pct >= 90.0 ? #ef4444 : (peak-pct >= 75.0 ? #f59e0b : #ffffff);
 
     callback open-task-manager();
 }
 
-component MetricCard inherits Rectangle {
+// Compact hardware icon + value item for Collapsed pill (matches ej1GY / S0Oe0h State=Collapsed)
+component CollapsedMetricItem inherits HorizontalLayout {
+    in property <image> icon;
+    in property <color> icon-color: #ffffff;
+    in property <string> value-text: "0%";
+    in property <float> pct: 0.0;
+
+    spacing: 4px;
+    alignment: center;
+
+    Image {
+        width: 14.5px;
+        height: 14.5px;
+        y: (parent.height - self.height) * 0.5;
+        source: root.icon;
+        colorize: root.pct >= 90.0 ? #ef4444 : (root.pct >= 75.0 ? #f59e0b : root.icon-color);
+        image-fit: contain;
+    }
+
+    Text {
+        text: root.value-text;
+        color: root.pct >= 90.0 ? #f87171 : (root.pct >= 75.0 ? #fbbf24 : Theme.text-primary);
+        font-size: 11px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+}
+
+// Top-row Sparkline Card for CPU & GPU (matches Z3j0fv / T5drYY LOm2g & QE6kk)
+component ProcessorCard inherits Rectangle {
+    in property <image> icon;
     in property <string> label;
-    in property <string> value-text;
-    in property <string> sub-text: "";
+    in property <color> line-color: #ffffff;
+    in property <color> area-color: #ffffff24;
+    in property <string> badge-text: "";
+    in property <string> value-text: "0%";
+    in property <string> meta-top: "";
+    in property <string> meta-bottom: "";
     in property <float> pct: 0.0;
     in property <string> spark-line: "M 0 26 L 100 26";
     in property <string> spark-fill: "M 0 28 L 0 26 L 100 26 L 100 28 Z";
-    in property <length> radius: 11px;
+    in property <length> radius: 16px;
 
     property <bool> is-crit: root.pct >= 90.0;
     property <bool> is-warn: root.pct >= 75.0 && root.pct < 90.0;
-    property <color> accent: root.is-crit ? #ef4444 : (root.is-warn ? #f59e0b : #e2e8f0);
-    property <color> fill-tint: root.is-crit ? #ef444428 : (root.is-warn ? #f59e0b24 : #ffffff14);
+    property <color> stroke-col: root.is-crit ? #ef4444 : (root.is-warn ? #f59e0b : root.line-color);
+    property <color> fill-col: root.is-crit ? #ef444428 : (root.is-warn ? #f59e0b24 : root.area-color);
 
     border-radius: root.radius;
-    background: Theme.card-bg;
+    background: Theme.is-glass ? Theme.card-bg : #ffffff0d;
     border-width: 1px;
-    border-color: root.is-crit ? #ef444444 : (root.is-warn ? #f59e0b3a : Theme.card-border);
+    border-color: root.is-crit ? #ef444455 : (root.is-warn ? #f59e0b44 : (Theme.is-glass ? Theme.card-border : #ffffff12));
     clip: true;
 
     VerticalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
-        padding-top: 7px;
-        padding-bottom: 6px;
-        spacing: 3px;
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 10px;
+        padding-bottom: 9px;
+        spacing: 6px;
 
+        // Header: [CPU/GPU Icon] CPU   [⚡ 48W]
         HorizontalLayout {
-            height: 19px;
-            spacing: 5px;
+            height: 17px;
+            spacing: 6px;
 
-            Text {
-                text: root.label;
-                color: Theme.text-muted;
-                font-size: 11.5px;
-                font-weight: 700;
-                vertical-alignment: center;
+            HorizontalLayout {
+                spacing: 5px;
+                alignment: start;
+
+                Image {
+                    width: 14px;
+                    height: 14px;
+                    y: (parent.height - self.height) * 0.5;
+                    source: root.icon;
+                    colorize: root.stroke-col;
+                    image-fit: contain;
+                }
+
+                Text {
+                    text: root.label;
+                    color: root.line-color;
+                    font-size: 11px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
             }
 
-            if root.sub-text != "": Text {
-                text: root.sub-text;
-                color: Theme.text-dim;
-                font-size: 10.5px;
-                font-weight: 550;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                overflow: elide;
-            }
+            Rectangle { horizontal-stretch: 1; }
 
-            if root.sub-text == "": Rectangle { horizontal-stretch: 1; }
+            if root.badge-text != "": Rectangle {
+                height: 17px;
+                border-radius: 8.5px;
+                background: Theme.is-glass ? Theme.chip-bg : #ffffff14;
 
-            Text {
-                text: root.value-text;
-                color: root.is-crit ? #f87171 : (root.is-warn ? #fbbf24 : #f8fafc);
-                font-size: 14px;
-                font-weight: 700;
-                vertical-alignment: center;
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    spacing: 2px;
+                    alignment: center;
+
+                    Image {
+                        width: 11.5px;
+                        height: 11.5px;
+                        y: (parent.height - self.height) * 0.5;
+                        source: Icons.bolt;
+                        colorize: Theme.text-primary;
+                        image-fit: contain;
+                    }
+
+                    Text {
+                        text: root.badge-text;
+                        color: Theme.text-primary;
+                        font-size: 10px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
             }
         }
 
+        // Values: 38%   [4.6 GHz / 62°C · 12C] (matches EdOZL & mk4IA)
+        HorizontalLayout {
+            height: 28px;
+            spacing: 6px;
+
+            Text {
+                text: root.value-text;
+                color: root.is-crit ? #f87171 : (root.is-warn ? #fbbf24 : Theme.text-primary);
+                font-size: 22px;
+                font-weight: 700;
+                vertical-alignment: bottom;
+            }
+
+            Rectangle { horizontal-stretch: 1; }
+
+            VerticalLayout {
+                alignment: end;
+                spacing: 1px;
+
+                if root.meta-top != "": Text {
+                    text: root.meta-top;
+                    color: Theme.text-primary;
+                    font-size: 11px;
+                    font-weight: 600;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                }
+
+                if root.meta-bottom != "": Text {
+                    text: root.meta-bottom;
+                    color: Theme.text-muted;
+                    font-size: 10px;
+                    font-weight: 400;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                }
+            }
+        }
+
+        // Sparkline Area + Line Chart (matches TFhye / v1Yef — 34px+ height, 2px stroke)
         Rectangle {
             vertical-stretch: 1;
-            min-height: 22px;
+            min-height: 34px;
             background: transparent;
             clip: true;
 
             Path {
-                width: 100%; height: 100%;
-                viewbox-x: 0; viewbox-y: 0; viewbox-width: 100; viewbox-height: 28;
+                width: 100%;
+                height: 100%;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: 100;
+                viewbox-height: 28;
                 commands: root.spark-fill;
-                fill: root.fill-tint;
+                fill: root.fill-col;
                 stroke: transparent;
             }
 
             Path {
-                width: 100%; height: 100%;
-                viewbox-x: 0; viewbox-y: 0; viewbox-width: 100; viewbox-height: 28;
+                width: 100%;
+                height: 100%;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: 100;
+                viewbox-height: 28;
                 commands: root.spark-line;
                 fill: transparent;
-                stroke: root.accent;
-                stroke-width: 1.5px;
+                stroke: root.stroke-col;
+                stroke-width: 2px;
+            }
+        }
+    }
+}
+
+// Middle-row Progress Card for RAM & DISK (matches Z3j0fv / T5drYY wlN0v & B9iMe6)
+component StorageCard inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <color> bar-color: #ffffff;
+    in property <string> value-text: "0%";
+    in property <string> meta-left: "";
+    in property <string> meta-right: "";
+    in property <float> pct: 0.0;
+    in property <length> radius: 16px;
+
+    property <bool> is-crit: root.pct >= 90.0;
+    property <bool> is-warn: root.pct >= 75.0 && root.pct < 90.0;
+    property <color> fill-col: root.is-crit ? #ef4444 : (root.is-warn ? #f59e0b : root.bar-color);
+
+    border-radius: root.radius;
+    background: Theme.is-glass ? Theme.card-bg : #ffffff0d;
+    border-width: 1px;
+    border-color: root.is-crit ? #ef444455 : (root.is-warn ? #f59e0b44 : (Theme.is-glass ? Theme.card-border : #ffffff12));
+    clip: true;
+
+    VerticalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 7px;
+
+        // Header: [RAM/DISK Icon] RAM     18.6 GB
+        HorizontalLayout {
+            height: 16px;
+            spacing: 6px;
+
+            HorizontalLayout {
+                spacing: 5px;
+                alignment: start;
+
+                Image {
+                    width: 14px;
+                    height: 14px;
+                    y: (parent.height - self.height) * 0.5;
+                    source: root.icon;
+                    colorize: root.fill-col;
+                    image-fit: contain;
+                }
+
+                Text {
+                    text: root.label;
+                    color: Theme.text-secondary;
+                    font-size: 11px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+
+            Rectangle { horizontal-stretch: 1; }
+
+            Text {
+                text: root.value-text;
+                color: root.is-crit ? #f87171 : (root.is-warn ? #fbbf24 : Theme.text-primary);
+                font-size: 13px;
+                font-weight: 700;
+                vertical-alignment: center;
             }
         }
 
+        // Progress Track (5px pill — matches L7uBPn & m4jilI)
         Rectangle {
-            height: 3px;
-            border-radius: 1.5px;
-            background: #ffffff14;
+            height: 5px;
+            border-radius: 2.5px;
+            background: Theme.is-glass ? Theme.slider-track : #ffffff1f;
             clip: true;
 
             Rectangle {
-                x: 0px; y: 0px;
+                x: 0px;
+                y: 0px;
                 width: parent.width * clamp(root.pct / 100.0, 0.0, 1.0);
                 height: parent.height;
-                border-radius: 1.5px;
-                background: root.accent;
+                border-radius: 2.5px;
+                background: root.fill-col;
+            }
+        }
+
+        // Meta Footer: 58% · 32 GB     5600 MT/s
+        HorizontalLayout {
+            height: 13px;
+            spacing: 6px;
+
+            Text {
+                min-width: 0px;
+                horizontal-stretch: 1;
+                text: root.meta-left;
+                color: Theme.text-secondary;
+                font-size: 10px;
+                font-weight: 400;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            if root.meta-right != "": Text {
+                text: root.meta-right;
+                color: Theme.text-muted;
+                font-size: 10px;
+                font-weight: 500;
+                vertical-alignment: center;
             }
         }
     }
@@ -134,109 +357,270 @@ export component SysmonCollapsed inherits HorizontalLayout {
     in property <float> split-left: 0.0;
     in property <float> split-right: 0.0;
 
-    spacing: 6px;
+    spacing: 8px;
     alignment: space-between;
 
-    if root.split-left < 0.4: CompactStat {
+    HorizontalLayout {
         horizontal-stretch: 1;
-        label: "CPU";
-        value-text: SysmonState.cpu-text;
-        pct: SysmonState.cpu-pct;
-    }
+        spacing: 8px;
+        alignment: start;
 
-    if root.split-left < 0.4: Rectangle {
-        width: 1px; height: 12px;
-        y: (parent.height - self.height) * 0.5;
-        background: #ffffff1a;
-    }
+        if root.split-left < 0.4: CollapsedMetricItem {
+            icon: Icons.cpu;
+            icon-color: #ffffff;
+            value-text: SysmonState.cpu-text;
+            pct: SysmonState.cpu-pct;
+        }
 
-    CompactStat {
-        horizontal-stretch: 1;
-        label: "RAM";
-        value-text: SysmonState.ram-text-pct;
-        pct: SysmonState.ram-pct;
-    }
+        CollapsedMetricItem {
+            icon: Icons.gpu;
+            icon-color: #e4e4e7;
+            value-text: SysmonState.gpu-text;
+            pct: SysmonState.gpu-pct;
+        }
 
-    Rectangle {
-        width: 1px; height: 12px;
-        y: (parent.height - self.height) * 0.5;
-        background: #ffffff1a;
-    }
+        CollapsedMetricItem {
+            icon: Icons.memory-stick;
+            icon-color: #d4d4d8;
+            value-text: SysmonState.ram-text-pct;
+            pct: SysmonState.ram-pct;
+        }
 
-    CompactStat {
-        horizontal-stretch: 1;
-        label: "GPU";
-        value-text: SysmonState.gpu-text;
-        pct: SysmonState.gpu-pct;
+        if root.split-right < 0.4: CollapsedMetricItem {
+            icon: Icons.hard-drive;
+            icon-color: #a1a1aa;
+            value-text: SysmonState.disk-text;
+            pct: SysmonState.disk-pct;
+        }
     }
 
     if root.split-right < 0.4: Rectangle {
-        width: 1px; height: 12px;
+        height: 20px;
         y: (parent.height - self.height) * 0.5;
-        background: #ffffff1a;
-    }
+        border-radius: 10px;
+        background: Theme.is-glass ? Theme.chip-bg : #ffffff14;
 
-    if root.split-right < 0.4: CompactStat {
-        horizontal-stretch: 1;
-        label: "DSK";
-        value-text: SysmonState.disk-text;
-        pct: SysmonState.disk-pct;
+        HorizontalLayout {
+            padding-left: 7px;
+            padding-right: 8px;
+            spacing: 3px;
+            alignment: center;
+
+            Image {
+                width: 12.5px;
+                height: 12.5px;
+                y: (parent.height - self.height) * 0.5;
+                source: Icons.bolt;
+                colorize: SysmonState.peak-dot-color;
+                image-fit: contain;
+            }
+
+            Text {
+                text: SysmonState.collapsed-watt-text;
+                color: Theme.text-primary;
+                font-size: 10.5px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
     }
 }
 
+// ─── EXPANDED SYSTEM MONITOR (matches Node ID: Z3j0fv / S0Oe0h / T5drYY) ───
 export component SysmonExpanded inherits VerticalLayout {
-    in property <length> card-radius: 11px;
-    spacing: 6px;
+    in property <length> card-radius: 16px;
+    spacing: 9px;
 
+    property <length> r: root.card-radius > 8px ? 16px : root.card-radius;
+
+    // Row 1: CPU & GPU Sparkline Cards (yuLPU)
     HorizontalLayout {
         vertical-stretch: 1;
-        spacing: 6px;
+        spacing: 9px;
 
-        MetricCard {
+        ProcessorCard {
             horizontal-stretch: 1;
+            icon: Icons.cpu;
             label: "CPU";
+            line-color: #ffffff;
+            area-color: #ffffff24;
+            badge-text: SysmonState.cpu-watt-text;
             value-text: SysmonState.cpu-text;
+            meta-top: SysmonState.cpu-sub-text;
+            meta-bottom: SysmonState.cpu-cores-text;
             pct: SysmonState.cpu-pct;
             spark-line: SysmonState.cpu-spark-line;
             spark-fill: SysmonState.cpu-spark-fill;
-            radius: root.card-radius;
+            radius: root.r;
         }
 
-        MetricCard {
+        ProcessorCard {
             horizontal-stretch: 1;
-            label: "RAM";
-            sub-text: SysmonState.ram-detail;
-            value-text: SysmonState.ram-text-pct;
-            pct: SysmonState.ram-pct;
-            spark-line: SysmonState.ram-spark-line;
-            spark-fill: SysmonState.ram-spark-fill;
-            radius: root.card-radius;
-        }
-    }
-
-    HorizontalLayout {
-        vertical-stretch: 1;
-        spacing: 6px;
-
-        MetricCard {
-            horizontal-stretch: 1;
+            icon: Icons.gpu;
             label: "GPU";
+            line-color: #d4d4d8;
+            area-color: #d4d4d824;
+            badge-text: SysmonState.gpu-watt-text;
             value-text: SysmonState.gpu-text;
+            meta-top: SysmonState.gpu-clock-text;
+            meta-bottom: SysmonState.gpu-sub-text;
             pct: SysmonState.gpu-pct;
             spark-line: SysmonState.gpu-spark-line;
             spark-fill: SysmonState.gpu-spark-fill;
-            radius: root.card-radius;
+            radius: root.r;
+        }
+    }
+
+    // Row 2: RAM & DISK Progress Cards (cwSv3)
+    HorizontalLayout {
+        height: 68px;
+        spacing: 9px;
+
+        StorageCard {
+            horizontal-stretch: 1;
+            icon: Icons.memory-stick;
+            label: "RAM";
+            bar-color: #ffffff;
+            value-text: SysmonState.ram-used-text;
+            meta-left: SysmonState.ram-meta-text;
+            meta-right: SysmonState.ram-free-text;
+            pct: SysmonState.ram-pct;
+            radius: root.r;
         }
 
-        MetricCard {
+        StorageCard {
             horizontal-stretch: 1;
+            icon: Icons.hard-drive;
             label: "DISK";
-            sub-text: SysmonState.disk-c-detail;
+            bar-color: #a1a1aa;
             value-text: SysmonState.disk-text;
+            meta-left: SysmonState.disk-c-detail;
+            meta-right: SysmonState.disk-free-text;
             pct: SysmonState.disk-pct;
-            spark-line: SysmonState.disk-spark-line;
-            spark-fill: SysmonState.disk-spark-fill;
-            radius: root.card-radius;
+            radius: root.r;
+        }
+    }
+
+    // Row 3: Power Consumption Card (matches Z3j0fv / D9qqkK)
+    Rectangle {
+        height: 78px;
+        border-radius: root.r;
+        background: Theme.is-glass ? Theme.card-bg : #ffffff0f;
+        border-width: 1px;
+        border-color: Theme.is-glass ? Theme.card-border : #ffffff24;
+        clip: true;
+
+        VerticalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 10px;
+            padding-bottom: 10px;
+            spacing: 8px;
+
+            // Top: ⚡ ĐIỆN NĂNG TIÊU THỤ  142 W     PSU 650W · 22% tải
+            HorizontalLayout {
+                height: 20px;
+                spacing: 6px;
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+
+                    Image {
+                        width: 16.5px;
+                        height: 16.5px;
+                        y: (parent.height - self.height) * 0.5;
+                        source: Icons.bolt;
+                        colorize: #ffffff;
+                        image-fit: contain;
+                    }
+
+                    Text {
+                        text: "ĐIỆN NĂNG TIÊU THỤ";
+                        color: Theme.text-secondary;
+                        font-size: 10px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: SysmonState.total-watt-text;
+                        color: Theme.text-primary;
+                        font-size: 16px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                Text {
+                    text: SysmonState.psu-meta-text;
+                    color: Theme.text-secondary;
+                    font-size: 11px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Segmented Power Breakdown Bar (6px — matches j5RhaD)
+            pwr-bar := Rectangle {
+                height: 6px;
+                background: transparent;
+                clip: true;
+
+                property <length> cpu-w: max(6px, self.width * clamp(SysmonState.pwr-cpu-ratio, 0.0, 0.88));
+                property <length> gpu-w: max(6px, self.width * clamp(SysmonState.pwr-gpu-ratio, 0.0, 0.88));
+                property <length> oth-w: max(6px, self.width * clamp(SysmonState.pwr-other-ratio, 0.0, 0.45));
+
+                HorizontalLayout {
+                    width: 100%;
+                    height: 6px;
+                    spacing: 3px;
+
+                    Rectangle { width: pwr-bar.cpu-w; height: 6px; border-radius: 3px; background: #ffffff; }
+                    Rectangle { width: pwr-bar.gpu-w; height: 6px; border-radius: 3px; background: #a1a1aa; }
+                    Rectangle { width: pwr-bar.oth-w; height: 6px; border-radius: 3px; background: #52525b; }
+                    Rectangle { horizontal-stretch: 1; height: 6px; border-radius: 3px; background: Theme.is-glass ? Theme.slider-track : #ffffff1a; }
+                }
+            }
+
+            // Legend: ● CPU 48W   ● GPU 76W   ● RAM/SSD/Khác 18W     Đỉnh: 186W
+            HorizontalLayout {
+                height: 14px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;
+
+                    HorizontalLayout {
+                        spacing: 4px;
+                        Rectangle { width: 5px; height: 5px; y: (parent.height - self.height) * 0.5; border-radius: 2.5px; background: #ffffff; }
+                        Text { text: "CPU " + SysmonState.cpu-watt-text; color: Theme.text-secondary; font-size: 10px; font-weight: 500; vertical-alignment: center; }
+                    }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        Rectangle { width: 5px; height: 5px; y: (parent.height - self.height) * 0.5; border-radius: 2.5px; background: #a1a1aa; }
+                        Text { text: "GPU " + SysmonState.gpu-watt-text; color: Theme.text-secondary; font-size: 10px; font-weight: 500; vertical-alignment: center; }
+                    }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        Rectangle { width: 5px; height: 5px; y: (parent.height - self.height) * 0.5; border-radius: 2.5px; background: #52525b; }
+                        Text { text: "RAM/SSD/Khác " + SysmonState.other-watt-text; color: Theme.text-secondary; font-size: 10px; font-weight: 500; vertical-alignment: center; }
+                    }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                Text {
+                    text: SysmonState.peak-watt-text;
+                    color: Theme.text-muted;
+                    font-size: 10px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+            }
         }
     }
 }

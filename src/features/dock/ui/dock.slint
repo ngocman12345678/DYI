@@ -25,6 +25,7 @@ export component DockWindow inherits Window {
     always-on-top: true;
     background: transparent;
 
+    in property <bool> auto-hidden: false;
     in property <int> style-kind: 0;
     in property <float> bar-x: 370.0;
     in property <float> bar-y: 60.0;
@@ -49,12 +50,16 @@ export component DockWindow inherits Window {
     in property <bool> power-available: false;
     callback show-dock-menu(float, float, bool);
     in property <bool> tray-available: false;
+    in property <bool> show-tray: true;
+    in property <bool> show-clock: true;
+    in property <bool> show-power: true;
     in property <float> tray-width: 135;
     in property <int> network-icon: 4;
+    in property <string> network-label: "Wi-Fi";
     in property <int> volume-percent: -1;
     in property <bool> volume-muted: false;
-    in property <string> quick-status: "Checking network and audio…";
-    in property <string> devices-tooltip: "Peripherals · Brightness, Audio & Battery";
+    in property <string> quick-status: "Đang kiểm tra mạng & âm thanh…";
+    in property <string> devices-tooltip: "Thiết bị · Độ sáng, Âm thanh, USB & Pin";
     in property <bool> devices-low-battery: false;
     property <[image]> network-images: [
         Icons.network-offline, Icons.network-limited, Icons.ethernet, Icons.network-online,
@@ -66,13 +71,22 @@ export component DockWindow inherits Window {
         : root.volume-percent == 0 ? Icons.volume-zero
         : root.volume-percent <= 33 ? Icons.volume-low
         : root.volume-percent <= 66 ? Icons.volume : Icons.volume-high;
-    callback open-quick-settings();
     callback open-system-tray(float, float);
     callback toggle-spotlight();
     callback toggle-devices(float, float);
 
+    // ─── 0. AUTO-HIDDEN DOCK HANDLE (matches scr_8i hid_93: 140×6 px, #FFFFFF59) ───
+    if root.auto-hidden: Rectangle {
+        x: (parent.width - 140px) * 0.5;
+        y: parent.height - 10px;
+        width: 140px;
+        height: 6px;
+        border-radius: 3px;
+        background: #ffffff59;
+    }
+
     // ─── 1. FLOATING HOVER TOOLTIP PILL ───
-    if root.tooltip-visible && root.tooltip-text != "": Rectangle {
+    if !root.auto-hidden && root.tooltip-visible && root.tooltip-text != "": Rectangle {
         x: clamp(root.tooltip-x * 1px - self.width * 0.5, 8px, parent.width - self.width - 8px);
         y: root.tooltip-y * 1px;
         width: max(68px, tip-label.preferred-width + 22px);
@@ -93,7 +107,7 @@ export component DockWindow inherits Window {
     }
 
     // ─── 2A. DOCK BAR — ROUNDED (Floating & Edge Flush) ───
-    if root.style-kind != 2: Rectangle {
+    if !root.auto-hidden && root.style-kind != 2: Rectangle {
         x: root.bar-x * 1px;
         y: root.bar-y * 1px;
         width: root.bar-w * 1px;
@@ -108,7 +122,7 @@ export component DockWindow inherits Window {
     }
 
     // ─── 2B. DOCK BAR — 45° CHAMFERED OCTAGON (Cut) ───
-    if root.style-kind == 2: Path {
+    if !root.auto-hidden && root.style-kind == 2: Path {
         x: root.bar-x * 1px;
         y: root.bar-y * 1px;
         width: root.bar-w * 1px;
@@ -133,7 +147,7 @@ export component DockWindow inherits Window {
     }
 
     // ─── 2C. EMPTY DOCK AREA RIGHT-CLICK TARGET (Behind icons & tray) ───
-    TouchArea {
+    if !root.auto-hidden: TouchArea {
         x: root.bar-x * 1px;
         y: root.bar-y * 1px;
         width: root.bar-w * 1px;
@@ -146,7 +160,7 @@ export component DockWindow inherits Window {
     }
 
     // ─── 3. RIGHT SYSTEM TRAY (Symmetrically centered vertically & padded) ───
-    if root.items.length > 0: Rectangle {
+    if !root.auto-hidden && root.items.length > 0 && root.tray-width > 0.5: Rectangle {
         x: (root.tray-x - 11.5) * 1px;
         y: (root.bar-y + 15.0) * 1px;
         width: 1px;
@@ -154,30 +168,31 @@ export component DockWindow inherits Window {
         background: Theme.dock-divider;
     }
 
-    // Four equal icon slots. Quick Settings spans two slots and their gap.
+    // Unified System Tray (matches page_9i tray_1f: hidden + search + 1 merged USB/Wi-Fi/Volume pill)
     property <length> tray-slot: 30px;
-    property <length> tray-gap: 4px;
-    HorizontalLayout {
+    property <length> tray-gap: 5px;
+    if !root.auto-hidden && root.tray-width > 0.5: HorizontalLayout {
         x: root.tray-x * 1px;
         y: (root.bar-y + (root.bar-h - 42.0) * 0.5) * 1px;
         width: root.tray-width * 1px;
         height: 42px;
         spacing: root.power-available ? root.tray-gap : 9px;
 
-        if root.tray-available: Rectangle {
-            width: root.tray-slot; height: 34px; y: 4px;
+        if root.tray-available && root.show-tray: Rectangle {
+            width: root.tray-slot; height: 32px; y: 5px;
             border-radius: 9px;
             background: chevron.has-hover ? Theme.dock-icon-focus : transparent;
             accessible-role: button;
-            accessible-label: "Show hidden icons";
+            accessible-label: "Khay biểu tượng ẩn";
             accessible-action-default => { root.open-system-tray(root.tray-x + root.tray-slot / 2px, root.bar-y); }
-            Image { width: 18px; height: 18px; source: Icons.up; colorize: chevron.has-hover ? #93c5fd : Theme.text-secondary; image-fit: contain; }
+            Image { width: 18px; height: 18px; source: Icons.up; colorize: chevron.has-hover ? #ffffff : Theme.text-secondary; image-fit: contain; }
             if chevron.has-hover && !root.tooltip-visible: Rectangle {
-                x: (parent.width - self.width) / 2; y: -42px; width: 128px; height: 26px;
+                x: clamp((parent.width - self.width) / 2, 8px - root.tray-x * 1px - parent.x, root.width - 8px - self.width - root.tray-x * 1px - parent.x);
+                y: -42px; width: 132px; height: 26px;
                 border-radius: 8px; background: Theme.dock-tooltip-bg;
                 border-width: 1px; border-color: Theme.dock-tooltip-border;
                 Text {
-                    text: "Show hidden icons";
+                    text: "Khay biểu tượng ẩn";
                     font-size: 12px; color: Theme.text-primary;
                     horizontal-alignment: center; vertical-alignment: center;
                 }
@@ -189,16 +204,31 @@ export component DockWindow inherits Window {
         }
 
         // Spotlight Search
-        Rectangle {
+        if root.show-tray: Rectangle {
             width: root.tray-available ? root.tray-slot : 36px;
-            height: 34px;
-            y: 4px;
+            height: 32px;
+            y: 5px;
             border-radius: 9px;
             background: search-ta.has-hover ? Theme.dock-icon-focus : (Theme.is-glass ? #ffffff12 : transparent);
             border-width: Theme.is-glass ? 1px : 0px;
             border-color: #ffffff2c;
+            accessible-role: button;
+            accessible-label: "Tìm kiếm nhanh · Ctrl+Space";
+            accessible-action-default => { root.toggle-spotlight(); }
 
-            Image { width: 18px; height: 18px; source: Icons.search; colorize: search-ta.has-hover ? #93c5fd : #e2e8f0; image-fit: contain; }
+            Image { width: 18px; height: 18px; source: Icons.search; colorize: search-ta.has-hover ? #ffffff : Theme.text-secondary; image-fit: contain; }
+
+            if search-ta.has-hover && !root.tooltip-visible: Rectangle {
+                x: clamp((parent.width - self.width) / 2, 8px - root.tray-x * 1px - parent.x, root.width - 8px - self.width - root.tray-x * 1px - parent.x);
+                y: -42px; width: 156px; height: 26px;
+                border-radius: 8px; background: Theme.dock-tooltip-bg;
+                border-width: 1px; border-color: Theme.dock-tooltip-border;
+                Text {
+                    text: "Tìm kiếm · Ctrl+Space";
+                    font-size: 12px; color: Theme.text-primary;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+            }
 
             search-ta := TouchArea {
                 mouse-cursor: pointer;
@@ -206,98 +236,87 @@ export component DockWindow inherits Window {
             }
         }
 
-        // Peripherals Control Center (Brightness, Audio, USB Eject, Wireless Battery)
-        if root.tray-available: Rectangle {
-            width: root.tray-slot;
-            height: 34px;
-            y: 4px;
-            border-radius: 9px;
-            background: dev-ta.pressed ? #3b82f640 : (dev-ta.has-hover ? Theme.dock-icon-focus : transparent);
+        // Unified Control & Devices Pill (matches tray_1f tr_1k / tr_2o: USB + Wi-Fi + Volume in 1 button)
+        if root.tray-available && root.show-tray: Rectangle {
+            width: 90px;
+            height: 32px;
+            y: 5px;
+            border-radius: 16px;
+            background: unified-ta.pressed ? #ffffff2e : (unified-ta.has-hover ? #ffffff1f : #ffffff12);
+            border-width: 1px;
+            border-color: unified-ta.has-hover ? #ffffff36 : #ffffff1f;
             accessible-role: button;
-            accessible-label: "Peripherals · Brightness, Audio, USB, Wireless";
-            accessible-action-default => { root.toggle-devices(root.tray-x + (2 * root.tray-slot + 2 * root.tray-gap + root.tray-slot / 2) / 1px, root.bar-y); }
+            accessible-label: "Trung tâm điều khiển · " + root.quick-status;
+            accessible-action-default => { root.toggle-devices(root.tray-x + (2 * root.tray-slot + 2 * root.tray-gap + 45px) / 1px, root.bar-y); }
 
-            Image {
-                width: 18px;
-                height: 18px;
-                source: Icons.devices;
-                colorize: dev-ta.has-hover ? #93c5fd : Theme.text-primary;
-                image-fit: contain;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+
+                Image {
+                    width: 16.5px;
+                    height: 16.5px;
+                    y: (parent.height - self.height) * 0.5;
+                    source: Icons.devices;
+                    colorize: unified-ta.has-hover ? #ffffff : #e4e4e7;
+                    image-fit: contain;
+                }
+                Image {
+                    width: 16.5px;
+                    height: 16.5px;
+                    y: (parent.height - self.height) * 0.5;
+                    source: root.network-images[root.network-icon];
+                    colorize: unified-ta.has-hover ? #ffffff : #e4e4e7;
+                    image-fit: contain;
+                }
+                Image {
+                    width: 16.5px;
+                    height: 16.5px;
+                    y: (parent.height - self.height) * 0.5;
+                    source: root.volume-image;
+                    colorize: unified-ta.has-hover ? #ffffff : #e4e4e7;
+                    image-fit: contain;
+                }
             }
 
             if root.devices-low-battery: Rectangle {
-                x: parent.width - 8px;
-                y: 5px;
-                width: 6px;
-                height: 6px;
-                border-radius: 3px;
-                background: #f87171;
-                border-width: 1px;
-                border-color: #0b0e14;
+                x: parent.width - 7px;
+                y: 4px;
+                width: 5px;
+                height: 5px;
+                border-radius: 2.5px;
+                background: #ffffff;
             }
 
-            if dev-ta.has-hover && !root.tooltip-visible: Rectangle {
-                x: (parent.width - self.width) / 2;
-                y: -42px;
-                width: max(196px, min(300px, dev-tip-txt.preferred-width + 20px));
-                height: 26px;
+            if unified-ta.has-hover && !root.tooltip-visible: Rectangle {
+                x: clamp((parent.width - self.width) / 2, 8px - root.tray-x * 1px - parent.x, root.width - 8px - self.width - root.tray-x * 1px - parent.x);
+                y: -47px;
+                width: max(224px, min(300px, utip-txt.preferred-width + 22px));
+                height: 40px;
                 border-radius: 8px;
                 background: Theme.dock-tooltip-bg;
                 border-width: 1px;
-                border-color: root.devices-low-battery ? #f8717188 : Theme.dock-tooltip-border;
+                border-color: Theme.dock-tooltip-border;
 
-                dev-tip-txt := Text {
+                utip-txt := Text {
                     x: 10px;
                     width: parent.width - 20px;
-                    text: root.devices-tooltip;
-                    font-size: 11.5px;
+                    text: root.quick-status + "\nTrung tâm điều khiển · Thiết bị & Âm thanh";
                     color: Theme.text-primary;
+                    font-size: 11.5px;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                     overflow: elide;
                 }
             }
 
-            dev-ta := TouchArea {
+            unified-ta := TouchArea {
                 mouse-cursor: pointer;
-                clicked => { root.toggle-devices(root.tray-x + (2 * root.tray-slot + 2 * root.tray-gap + root.tray-slot / 2) / 1px, root.bar-y); }
+                clicked => { root.toggle-devices(root.tray-x + (2 * root.tray-slot + 2 * root.tray-gap + 45px) / 1px, root.bar-y); }
             }
         }
 
-        if root.tray-available: Rectangle {
-            width: 2 * root.tray-slot + root.tray-gap; height: 34px; y: 4px;
-            border-radius: 9px;
-            background: quick-ta.pressed ? #3b82f640 : (quick-ta.has-hover ? Theme.dock-icon-focus : transparent);
-            accessible-role: button;
-            accessible-label: "Windows Quick Settings · " + root.quick-status;
-            accessible-action-default => { root.open-quick-settings(); }
-            Image {
-                x: (root.tray-slot - self.width) / 2; y: 8px; width: 18px; height: 18px;
-                source: root.network-images[root.network-icon];
-                colorize: quick-ta.has-hover ? #93c5fd : Theme.text-primary;
-            }
-            Image {
-                x: root.tray-slot + root.tray-gap + (root.tray-slot - self.width) / 2; y: 8px; width: 18px; height: 18px;
-                source: root.volume-image;
-                colorize: quick-ta.has-hover ? #93c5fd : Theme.text-primary;
-            }
-            if quick-ta.has-hover && !root.tooltip-visible: Rectangle {
-                x: (parent.width - self.width) / 2; y: -47px; width: 244px; height: 40px;
-                border-radius: 8px; background: Theme.dock-tooltip-bg;
-                border-width: 1px; border-color: Theme.dock-tooltip-border;
-                Text {
-                    text: root.quick-status + "\nQuick Settings · Win+A";
-                    color: Theme.text-primary; font-size: 12px;
-                    horizontal-alignment: center; vertical-alignment: center;
-                }
-            }
-            quick-ta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.open-quick-settings(); }
-            }
-        }
-
-        VerticalLayout {
+        if root.show-clock: VerticalLayout {
             width: root.power-available ? 82px : 90px;
             alignment: center;
             spacing: 2px;
@@ -319,15 +338,15 @@ export component DockWindow inherits Window {
             }
         }
 
-        if root.power-available: Rectangle {
-            width: 33px; height: 32px; y: 5px;
-            border-radius: 9px;
-            background: power.has-hover ? Theme.btn-hover : Theme.btn-bg;
-            border-width: 1px; border-color: Theme.btn-border;
+        if root.power-available && root.show-power: Rectangle {
+            width: 34px; height: 34px; y: 4px;
+            border-radius: 11px;
+            background: power.has-hover ? #ffffff24 : #ffffff12;
+            border-width: 1px; border-color: #ffffff1a;
             accessible-role: button;
-            accessible-label: "Power options";
+            accessible-label: "Tùy chọn nguồn";
             accessible-action-default => { root.show-dock-menu(root.tray-x + root.tray-width - 16.5, root.bar-y, true); }
-            Image { width: 19px; height: 19px; source: Icons.power; colorize: power.has-hover ? #fca5a5 : Theme.text-secondary; image-fit: contain; }
+            Image { width: 18px; height: 18px; source: Icons.power; colorize: power.has-hover ? #ffffff : #d4d4d8; image-fit: contain; }
             power := TouchArea {
                 mouse-cursor: pointer;
                 clicked => { root.show-dock-menu(root.tray-x + root.tray-width - 16.5, root.bar-y, true); }
@@ -337,6 +356,7 @@ export component DockWindow inherits Window {
 
     // ─── 4. REAL WINDOWS APP ICONS (120Hz Spring Magnified, Borderless) ───
     for item in root.items: Rectangle {
+        visible: !root.auto-hidden;
         x: item.x * 1px;
         y: item.y * 1px;
         width: item.size * 1px;
@@ -374,31 +394,31 @@ export component DockWindow inherits Window {
             spacing: 3px;
 
             if item.window-count >= 1: Rectangle {
-                width: item.active-win-idx == 0 ? (item.window-count >= 3 ? 10px : 12px) : 4px;
-                height: 3.5px;
-                border-radius: 1.75px;
-                background: item.active-win-idx == 0 ? #34d399 : (item.is-minimized ? #475569 : #94a3b8);
+                width: item.active-win-idx == 0 ? (item.window-count >= 3 ? 10px : 12px) : 5px;
+                height: 2.5px;
+                border-radius: 1.25px;
+                background: item.active-win-idx == 0 ? #ffffff : (item.is-minimized ? #52525b : #a1a1aa);
                 animate width, background { duration: 180ms; easing: ease-out; }
             }
             if item.window-count >= 2: Rectangle {
-                width: item.active-win-idx == 1 ? (item.window-count >= 3 ? 10px : 12px) : 4px;
-                height: 3.5px;
-                border-radius: 1.75px;
-                background: item.active-win-idx == 1 ? #34d399 : (item.is-minimized ? #475569 : #94a3b8);
+                width: item.active-win-idx == 1 ? (item.window-count >= 3 ? 10px : 12px) : 5px;
+                height: 2.5px;
+                border-radius: 1.25px;
+                background: item.active-win-idx == 1 ? #ffffff : (item.is-minimized ? #52525b : #a1a1aa);
                 animate width, background { duration: 180ms; easing: ease-out; }
             }
             if item.window-count >= 3: Rectangle {
-                width: item.active-win-idx == 2 ? 10px : 4px;
-                height: 3.5px;
-                border-radius: 1.75px;
-                background: item.active-win-idx == 2 ? #34d399 : (item.is-minimized ? #475569 : #94a3b8);
+                width: item.active-win-idx == 2 ? 10px : 5px;
+                height: 2.5px;
+                border-radius: 1.25px;
+                background: item.active-win-idx == 2 ? #ffffff : (item.is-minimized ? #52525b : #a1a1aa);
                 animate width, background { duration: 180ms; easing: ease-out; }
             }
             if item.window-count >= 4: Rectangle {
-                width: item.active-win-idx == 3 ? 10px : 4px;
-                height: 3.5px;
-                border-radius: 1.75px;
-                background: item.active-win-idx == 3 ? #34d399 : (item.is-minimized ? #475569 : #94a3b8);
+                width: item.active-win-idx == 3 ? 10px : 5px;
+                height: 2.5px;
+                border-radius: 1.25px;
+                background: item.active-win-idx == 3 ? #ffffff : (item.is-minimized ? #52525b : #a1a1aa);
                 animate width, background { duration: 180ms; easing: ease-out; }
             }
         }

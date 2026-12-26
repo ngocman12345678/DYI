@@ -32,10 +32,18 @@ impl DockBridge {
         hide_dock_menu: Rc<dyn Fn()>,
         open_settings_at_tab: Rc<dyn Fn(i32)>,
         toggle_spotlight: Rc<dyn Fn()>,
-        toggle_devices: Rc<dyn Fn(f32, f32)>,
+        toggle_devices: Rc<dyn Fn(f32, f32, i32)>,
     ) -> Self {
         let mut initial_dock = DockSpringRig::new();
-        initial_dock.set_style(DockStyle::from_index(dyi_config.borrow().dock_style));
+        {
+            let cfg = dyi_config.borrow();
+            initial_dock.set_style(DockStyle::from_index(cfg.dock_style));
+            initial_dock.magnify_enabled = cfg.dock_magnify;
+            initial_dock.show_tray = cfg.dock_show_tray;
+            initial_dock.show_clock = cfg.dock_show_clock;
+            initial_dock.show_power = cfg.dock_show_power;
+            initial_dock.refresh_bar_target();
+        }
         let dock_rig = Rc::new(RefCell::new(initial_dock));
         let menu_target: Rc<RefCell<Option<DockIconFrame>>> = Rc::new(RefCell::new(None));
 
@@ -47,7 +55,14 @@ impl DockBridge {
         Self::apply_frame(dock_ui, &dock_rig.borrow());
 
         // ─── Settings: Dock & Icons callbacks ───
-        settings_ui.set_dock_auto_hide(dyi_config.borrow().dock_auto_hide);
+        {
+            let cfg = dyi_config.borrow();
+            settings_ui.set_dock_auto_hide(cfg.dock_auto_hide);
+            settings_ui.set_dock_magnify(cfg.dock_magnify);
+            settings_ui.set_dock_show_tray(cfg.dock_show_tray);
+            settings_ui.set_dock_show_clock(cfg.dock_show_clock);
+            settings_ui.set_dock_show_power(cfg.dock_show_power);
+        }
         {
             let cfg = dyi_config.clone();
             let weak = settings_ui.as_weak();
@@ -57,6 +72,98 @@ impl DockBridge {
                 save_dyi_config(&c);
                 if let Some(s) = weak.upgrade() {
                     s.set_dock_auto_hide(c.dock_auto_hide);
+                }
+            });
+        }
+        {
+            let dock_rig = dock_rig.clone();
+            let cfg = dyi_config.clone();
+            let s_weak = settings_ui.as_weak();
+            settings_ui.on_toggle_dock_magnify(move || {
+                let next = {
+                    let mut c = cfg.borrow_mut();
+                    c.dock_magnify = !c.dock_magnify;
+                    save_dyi_config(&c);
+                    c.dock_magnify
+                };
+                dock_rig.borrow_mut().magnify_enabled = next;
+                if let Some(s) = s_weak.upgrade() {
+                    s.set_dock_magnify(next);
+                }
+            });
+        }
+        {
+            let dock_rig = dock_rig.clone();
+            let dock_weak = dock_ui.as_weak();
+            let cfg = dyi_config.clone();
+            let s_weak = settings_ui.as_weak();
+            settings_ui.on_toggle_dock_tray(move || {
+                let next = {
+                    let mut c = cfg.borrow_mut();
+                    c.dock_show_tray = !c.dock_show_tray;
+                    save_dyi_config(&c);
+                    c.dock_show_tray
+                };
+                {
+                    let mut d = dock_rig.borrow_mut();
+                    d.show_tray = next;
+                    d.refresh_bar_target();
+                }
+                if let Some(d_ui) = dock_weak.upgrade() {
+                    Self::apply_frame(&d_ui, &dock_rig.borrow());
+                }
+                if let Some(s) = s_weak.upgrade() {
+                    s.set_dock_show_tray(next);
+                }
+            });
+        }
+        {
+            let dock_rig = dock_rig.clone();
+            let dock_weak = dock_ui.as_weak();
+            let cfg = dyi_config.clone();
+            let s_weak = settings_ui.as_weak();
+            settings_ui.on_toggle_dock_clock(move || {
+                let next = {
+                    let mut c = cfg.borrow_mut();
+                    c.dock_show_clock = !c.dock_show_clock;
+                    save_dyi_config(&c);
+                    c.dock_show_clock
+                };
+                {
+                    let mut d = dock_rig.borrow_mut();
+                    d.show_clock = next;
+                    d.refresh_bar_target();
+                }
+                if let Some(d_ui) = dock_weak.upgrade() {
+                    Self::apply_frame(&d_ui, &dock_rig.borrow());
+                }
+                if let Some(s) = s_weak.upgrade() {
+                    s.set_dock_show_clock(next);
+                }
+            });
+        }
+        {
+            let dock_rig = dock_rig.clone();
+            let dock_weak = dock_ui.as_weak();
+            let cfg = dyi_config.clone();
+            let s_weak = settings_ui.as_weak();
+            settings_ui.on_toggle_dock_power(move || {
+                let next = {
+                    let mut c = cfg.borrow_mut();
+                    c.dock_show_power = !c.dock_show_power;
+                    save_dyi_config(&c);
+                    c.dock_show_power
+                };
+                {
+                    let mut d = dock_rig.borrow_mut();
+                    d.show_power = next;
+                    d.refresh_bar_target();
+                }
+                if let Some(d_ui) = dock_weak.upgrade() {
+                    Self::apply_frame(&d_ui, &dock_rig.borrow());
+                }
+                if let Some(s) = s_weak.upgrade() {
+                    s.set_dock_show_power(next);
                 }
             });
         }
@@ -261,32 +368,45 @@ impl DockBridge {
             {
                 let hide_menu = hide_dock_menu.clone();
                 dock_ui.set_tray_available(true);
-                let close_menu = hide_menu.clone();
-                dock_ui.on_open_quick_settings(move || {
-                    close_menu();
-                    platform::open_quick_settings();
-                });
                 dock_ui.on_open_system_tray(move |x, y| {
                     hide_menu();
                     platform::open_system_tray(x, y);
                 });
             }
             dock_ui.on_show_dock_menu(move |click_x, bar_y, power| {
+                // Close Devices popup if open so popups never overlap
+                platform::set_window_visible_for(WIN_DEVICES, false);
+
+                // Toggle closed if already showing this exact bg/power menu
+                if platform::is_window_visible_for(WIN_DOCK_MENU) {
+                    if let Some(m) = menu_weak.upgrade() {
+                        if m.get_is_dock_bg_menu() && m.get_power_menu() == power {
+                            platform::set_window_visible_for(WIN_DOCK_MENU, false);
+                            return;
+                        }
+                    }
+                }
+
                 if let Some(m) = menu_weak.upgrade() {
                     m.set_power_menu(power);
                     m.set_is_dock_bg_menu(true);
                 }
                 let rel_x = click_x - DOCK_MENU_WIDTH * 0.5;
                 let rel_y = bar_y - DOCK_MENU_HEIGHT - 6.0;
+                let (gx, gy, gw, gh, gr) = if power {
+                    (6.0, DOCK_MENU_HEIGHT - 182.0, 220.0, 176.0, 16.0)
+                } else {
+                    (6.0, DOCK_MENU_HEIGHT - 116.0, 220.0, 110.0, 16.0)
+                };
                 platform::set_glass_shape_for(
                     WIN_DOCK_MENU,
                     GlassWindowShape::RoundedRect {
-                        x: 16.0,
-                        y: DOCK_MENU_HEIGHT - 126.0,
-                        w: DOCK_MENU_WIDTH - 32.0,
-                        h: 120.0,
-                        radius_top: 14.0,
-                        radius_bottom: 14.0,
+                        x: gx,
+                        y: gy,
+                        w: gw,
+                        h: gh,
+                        radius_top: gr,
+                        radius_bottom: gr,
                         opacity: 1.0,
                     },
                 );
@@ -314,16 +434,22 @@ impl DockBridge {
             let toggle_dev = toggle_devices.clone();
             dock_ui.on_toggle_devices(move |x, y| {
                 hide_menu();
-                toggle_dev(x, y);
+                toggle_dev(x, y, 0);
             });
         }
 
         #[cfg(windows)]
         {
             let hide_menu = hide_dock_menu.clone();
-            menu_ui.on_request_power(move |restart| {
+            menu_ui.on_request_power_action(move |action| {
                 hide_menu();
-                platform::confirm_power_action(restart);
+                match action {
+                    0 => platform::lock_workstation_native(),
+                    1 => platform::sleep_pc_native(),
+                    2 => platform::confirm_power_action(true),
+                    3 => platform::confirm_power_action(false),
+                    _ => {}
+                }
             });
         }
 
@@ -472,13 +598,18 @@ impl DockBridge {
         dock_ui.set_radius_bottom(f.radius_bottom);
         dock_ui.set_chamfer(f.chamfer);
         dock_ui.set_tray_x(f.tray_x);
-        dock_ui.set_tray_width(super::module::TRAY_WIDTH);
+        dock_ui.set_tray_width(f.tray_width);
+        dock_ui.set_show_tray(dock_rig.show_tray);
+        dock_ui.set_show_clock(dock_rig.show_clock);
+        dock_ui.set_show_power(dock_rig.show_power);
         dock_ui.set_tooltip_visible(f.tooltip_visible);
         dock_ui.set_tooltip_text(f.tooltip_text.into());
         dock_ui.set_tooltip_x(f.tooltip_x);
         dock_ui.set_tooltip_y(f.tooltip_y);
 
-        let dock_glass_shape = if f.style_kind == 2 {
+        let dock_glass_shape = if dock_ui.get_auto_hidden() {
+            GlassWindowShape::None
+        } else if f.style_kind == 2 {
             GlassWindowShape::ChamferRect {
                 x: f.bar_x,
                 y: f.bar_y,
@@ -628,25 +759,42 @@ impl DockBridge {
         {
             let mode = if d.visible { d.visibility } else { DockVisibility::Hidden };
             let shown = platform::is_window_visible_for(WIN_DOCK);
+            let is_handle = dock_ui.get_auto_hidden();
             let menu = platform::is_window_visible_for(WIN_DOCK_MENU)
                 || platform::is_window_visible_for(WIN_DEVICES);
             let auto = mode == DockVisibility::AutoHide;
             let edge = auto && platform::cursor_at_bottom_edge();
-            let over = auto && shown && platform::get_cursor_logical_pos_for(WIN_DOCK)
+            let over = auto && shown && !is_handle && platform::get_cursor_logical_pos_for(WIN_DOCK)
                 .is_some_and(|(x, y)| x >= dock_ui.get_bar_x() - 12.0
                     && x <= dock_ui.get_bar_x() + dock_ui.get_bar_w() + 12.0
                     && y >= dock_ui.get_bar_y() - 30.0);
             let next = d.reveal.update(mode, edge, over, menu, std::time::Instant::now());
             platform::set_dock_win_only_lock(mode == DockVisibility::WinOnly);
             platform::set_dock_win_revealed(mode == DockVisibility::WinOnly && d.reveal.is_win_revealed());
+
+            // In AutoHide mode when collapsed, show the slim 140×6 click-through bottom handle (scr_8i hid_93).
+            // In WinOnly (game lock) or Hidden mode, hide the Dock window completely.
+            let want_handle = auto && !next;
+            let want_visible = next || want_handle;
+
             if !next && menu {
                 platform::set_window_visible_for(WIN_DOCK_MENU, false);
+                platform::set_window_visible_for(WIN_DEVICES, false);
             }
-            if shown != next {
-                platform::set_window_visible_for(WIN_DOCK, next);
+            if is_handle != want_handle {
+                dock_ui.set_auto_hidden(want_handle);
+                platform::set_window_click_through_for(WIN_DOCK, want_handle);
+                if want_handle {
+                    platform::set_glass_shape_for(WIN_DOCK, GlassWindowShape::None);
+                } else {
+                    Self::apply_frame(dock_ui, &d);
+                }
+            }
+            if shown != want_visible {
+                platform::set_window_visible_for(WIN_DOCK, want_visible);
             }
         }
-        if d.visible {
+        if d.visible && !dock_ui.get_auto_hidden() {
             let cursor = platform::get_cursor_logical_pos_for(WIN_DOCK);
             d.update_cursor(cursor);
             let active = d.is_active();

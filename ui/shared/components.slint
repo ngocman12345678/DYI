@@ -2,7 +2,7 @@ import { IconLabel } from "icons.slint";
 import { Theme } from "theme.slint";
 
 export component SoundWave inherits HorizontalLayout {
-    in property <color> bar-color: #e2e8f0;
+    in property <color> bar-color: Theme.text-secondary;
     in property <length> max-h: 16px;
     in property <length> bar-w: 3px;
     in property <float> w0: 0.35;
@@ -53,7 +53,7 @@ export component CompactStat inherits HorizontalLayout {
 
     Text {
         text: root.label;
-        color: Theme.is-glass ? #cbd5e1 : #8590a6;
+        color: Theme.text-muted;
         font-size: 11px;
         font-weight: 650;
         vertical-alignment: center;
@@ -83,7 +83,7 @@ export component ActionArea inherits Rectangle {
 
     click-area := TouchArea {
         enabled: root.enabled;
-        mouse-cursor: pointer;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => { root.clicked(); }
     }
 
@@ -130,6 +130,8 @@ export component TabChip inherits Rectangle {
 
         Text {
             text: root.label;
+            min-width: 0px;
+            overflow: elide;
             color: root.active ? Theme.text-primary : Theme.text-muted;
             font-size: 11px;
             font-weight: root.active ? 700 : 600;
@@ -147,25 +149,28 @@ export component MiniChip inherits Rectangle {
     in property <string> label;
     in property <image> icon;
     in property <bool> active: false;
-    in property <color> active-bg: #ffffff24;
+    in property <bool> enabled: true;
+    in property <color> active-bg: Theme.btn-hover;
     callback clicked;
 
     height: 26px;
     border-radius: 8px;
+    opacity: root.enabled ? 1.0 : 0.45;
     background: root.active ? root.active-bg : (ta.has-hover ? Theme.chip-hover : Theme.chip-bg);
     border-width: 1px;
-    border-color: root.active ? Theme.chip-active-border : Theme.chip-border;
+    border-color: ta.has-focus ? Theme.focus-ring : (root.active ? Theme.chip-active-border : Theme.chip-border);
 
     IconLabel {
         icon: root.icon;
         text: root.label;
-        tint: root.active ? #ffffff : Theme.text-muted;
+        tint: root.active ? Theme.text-primary : Theme.text-muted;
         font-size: 11px;
         font-weight: root.active ? 700 : 600;
     }
 
-    ta := TouchArea {
-        mouse-cursor: pointer;
+    ta := ActionArea {
+        label: root.label;
+        enabled: root.enabled;
         clicked => { root.clicked(); }
     }
 }
